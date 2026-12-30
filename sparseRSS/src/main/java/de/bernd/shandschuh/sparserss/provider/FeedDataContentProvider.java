@@ -43,13 +43,17 @@ import android.net.Uri;
 import android.os.Environment;
 import android.text.TextUtils;
 import de.bernd.shandschuh.sparserss.Strings;
+import de.bernd.shandschuh.sparserss.util.EntryDuplicates;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public class FeedDataContentProvider extends ContentProvider {
 	private static final String FOLDER = Environment.getExternalStorageDirectory()+"/sparserss/";
 	
 	private static final String DATABASE_NAME = "sparserss.db";
 	
-	private static final int DATABASE_VERSION = 18;
+	private static final int DATABASE_VERSION = 19;
 	
 	private static final int URI_FEEDS = 1;
 	
@@ -108,6 +112,16 @@ public class FeedDataContentProvider extends ContentProvider {
 		public void onCreate(SQLiteDatabase database) {
 			database.execSQL(createTable(TABLE_FEEDS, FeedData.FeedColumns.COLUMNS, FeedData.FeedColumns.TYPES));
 			database.execSQL(createTable(TABLE_ENTRIES, FeedData.EntryColumns.COLUMNS, FeedData.EntryColumns.TYPES));
+			ensureUniqueEntryLinks(database);
+		}
+
+		@Override
+		public void onOpen(SQLiteDatabase database) {
+			super.onOpen(database);
+			if (!database.isReadOnly()) {
+				removeDuplicateEntries(database);
+				ensureUniqueEntryLinks(database);
+			}
 		}
 		
 		private String createTable(String tableName, String[] columns, String[] types) {
@@ -183,6 +197,59 @@ public class FeedDataContentProvider extends ContentProvider {
 			}
 			if (oldVersion < 18) {
 				executeCatchedSQL(database, new StringBuilder(ALTER_TABLE).append(TABLE_FEEDS).append(ADD).append(FeedData.FeedColumns.NOAUTOREFRESH).append(' ').append(FeedData.TYPE_BOOLEAN).toString());
+			}
+			if (oldVersion < 19) {
+				removeDuplicateEntries(database);
+				ensureUniqueEntryLinks(database);
+			}
+		}
+
+		private void ensureUniqueEntryLinks(SQLiteDatabase database) {
+			executeCatchedSQL(database, "CREATE UNIQUE INDEX IF NOT EXISTS entries_feedid_link ON entries(feedid, link) WHERE link IS NOT NULL AND link <> ''");
+		}
+
+		private void removeDuplicateEntries(SQLiteDatabase database) {
+			Cursor cursor = database.query(TABLE_ENTRIES, new String[] {
+					FeedData.EntryColumns._ID,
+					FeedData.EntryColumns.FEED_ID,
+					FeedData.EntryColumns.LINK,
+					FeedData.EntryColumns.FAVORITE,
+					FeedData.EntryColumns.READDATE,
+					FeedData.EntryColumns.FULLTEXT
+			}, null, null, null, null, null);
+			List<EntryDuplicates.Row> rows = new ArrayList<EntryDuplicates.Row>();
+			while (cursor.moveToNext()) {
+				rows.add(new EntryDuplicates.Row(
+						cursor.getLong(0),
+						cursor.getLong(1),
+						cursor.getString(2),
+						cursor.getInt(3) != 0,
+						cursor.isNull(4) ? null : cursor.getLong(4),
+						cursor.getString(5)));
+			}
+			cursor.close();
+
+			EntryDuplicates.Cleanup cleanup = EntryDuplicates.plan(rows);
+			for (int i = 0, n = cleanup.keptUpdates.size(); i < n; i++) {
+				EntryDuplicates.KeptUpdate update = cleanup.keptUpdates.get(i);
+				ContentValues values = new ContentValues();
+				values.put(FeedData.EntryColumns.FAVORITE, update.favorite ? 1 : 0);
+				if (update.readDate == null) {
+					values.putNull(FeedData.EntryColumns.READDATE);
+				} else {
+					values.put(FeedData.EntryColumns.READDATE, update.readDate);
+				}
+				if (update.fulltext == null) {
+					values.putNull(FeedData.EntryColumns.FULLTEXT);
+				} else {
+					values.put(FeedData.EntryColumns.FULLTEXT, update.fulltext);
+				}
+				database.update(TABLE_ENTRIES, values, FeedData.EntryColumns._ID + "=?", new String[] { Long.toString(update.id) });
+			}
+			for (int i = 0, n = cleanup.idsToDelete.size(); i < n; i++) {
+				String entryId = Long.toString(cleanup.idsToDelete.get(i));
+				database.delete(TABLE_ENTRIES, FeedData.EntryColumns._ID + "=?", new String[] { entryId });
+				FeedData.deletePicturesOfEntry(entryId);
 			}
 		}
 		

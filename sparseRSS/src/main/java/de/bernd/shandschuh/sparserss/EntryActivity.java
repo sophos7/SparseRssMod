@@ -62,6 +62,7 @@ import java.io.File;
 import de.bernd.shandschuh.sparserss.EntryPagerAdapter.DtoEntry;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
+import de.bernd.shandschuh.sparserss.util.EntryClipboard;
 import de.jetwick.snacktory.OutputFormatter;
 
 public class EntryActivity extends AppCompatActivity implements android.widget.SeekBar.OnSeekBarChangeListener {
@@ -307,8 +308,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
 
     int scrollY;
 
-    private String link;
-
     private LayoutParams layoutParams;
 
 //	private View content;
@@ -535,8 +534,10 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
         } else if (selectedId == R.id.menu_googleweblight) {
             onClickLoadGoogleweblight(null);
         } else if (selectedId == R.id.menu_copytoclipboard) {
-            if (link != null) {
-                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(link, link));
+            DtoEntry dtoEntry = mEntryPagerAdapter.getAktuellenEntry();
+            String url = EntryClipboard.urlToCopy(dtoEntry == null ? null : dtoEntry.link);
+            if (url != null) {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(url, url));
             }
         } else if (selectedId == R.id.menu_share) {
             onClickShare(null);

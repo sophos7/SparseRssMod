@@ -548,7 +548,14 @@ public class RSSHandler extends DefaultHandler {
 					}
 					
 					//insert/save
-					String entryId = context.getContentResolver().insert(feedEntiresUri, values).getLastPathSegment();
+					Uri insertedUri;
+					try {
+						insertedUri = context.getContentResolver().insert(feedEntiresUri, values);
+					} catch (Exception insertError) {
+						insertedUri = null;
+					}
+					if (insertedUri != null) {
+					String entryId = insertedUri.getLastPathSegment();
 					
 					
 					if (fetchImages) {
@@ -573,6 +580,7 @@ public class RSSHandler extends DefaultHandler {
 					}
 					
 					newCount++;
+					}
 				} else if (entryDate == null && efficientFeedParsing) {
 					cancel();
 				}

@@ -58,6 +58,7 @@ import java.util.Map;
 
 import de.bernd.shandschuh.sparserss.util.FeedHttpFetch;
 import de.bernd.shandschuh.sparserss.util.FeedHttpFetch.FeedHttpResponse;
+import de.bernd.shandschuh.sparserss.util.FeedRefreshGuard;
 import de.bernd.shandschuh.sparserss.util.FeedRefreshSelection;
 import de.bernd.shandschuh.sparserss.EntryActivity;
 import de.bernd.shandschuh.sparserss.R;
@@ -82,8 +83,14 @@ public class RssJobService extends JobService {
 
     private static volatile boolean sRunning = false;
 
+    private static volatile boolean sUserVisibleRefresh = false;
+
     public static boolean isRunning() {
         return sRunning;
+    }
+
+    public static boolean isUserVisibleRefreshRunning() {
+        return sUserVisibleRefresh;
     }
 
     // just for Log
@@ -98,17 +105,15 @@ public class RssJobService extends JobService {
         if (preferences.getBoolean(Strings.SETTINGS_NOTIFICATIONSENABLED, false)) {
             mNotificationManagerCompat = NotificationManagerCompat.from(getApplicationContext());
         }
-
-        if(RSSOverview.INSTANCE!=null){
-            RSSOverview.INSTANCE.zeigeProgressBar(true);
-        }
     }
 
     @Override
     public void onDestroy() {
         sRunning = false;
-        if(RSSOverview.INSTANCE!=null)
+        sUserVisibleRefresh = false;
+        if (RSSOverview.INSTANCE != null) {
             RSSOverview.INSTANCE.zeigeProgressBar(false);
+        }
         super.onDestroy();
         Log.i(TAG, "Service destroyed");
     }
@@ -121,12 +126,28 @@ public class RssJobService extends JobService {
 
         final Context serviceContext = getApplicationContext();
         final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(serviceContext);
+        final boolean userVisibleRefresh = Util.isImmediateRefreshJobId(params.getJobId());
+        if (userVisibleRefresh) {
+            sUserVisibleRefresh = true;
+            if (RSSOverview.INSTANCE != null) {
+                RSSOverview.INSTANCE.zeigeProgressBar(true);
+            }
+        }
         prefs.edit().putLong(Strings.PREFERENCE_LASTSCHEDULEDREFRESH, new Date().getTime()).apply();
 
         new Thread(new Runnable() {
             @Override
             public void run() {
-                doTheWork(params);
+                try {
+                    doTheWork(params);
+                } finally {
+                    if (userVisibleRefresh) {
+                        sUserVisibleRefresh = false;
+                        if (RSSOverview.INSTANCE != null) {
+                            RSSOverview.INSTANCE.zeigeProgressBar(false);
+                        }
+                    }
+                }
                 Log.i(TAG, "RssJobService . ONSTARTJOB DONE ! " + params.getJobId());
                 jobFinished(params, false);
                 // One-shot jobs (legacy pre-N periodic fallback) must reschedule; periodic job id 1 is handled by the OS.
@@ -167,7 +188,16 @@ public class RssJobService extends JobService {
     public static final int NOTIFICATION_ID = 8282;
 
 
-    private void doTheWork(JobParameters params){
+    private void doTheWork(final JobParameters params){
+        FeedRefreshGuard.runExclusive(new Runnable() {
+            @Override
+            public void run() {
+                doTheWorkExclusive(params);
+            }
+        });
+    }
+
+    private void doTheWorkExclusive(JobParameters params){
 
         Log.i(TAG, "doTheWork");
 
