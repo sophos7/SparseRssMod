@@ -52,6 +52,7 @@ import java.util.Date;
 
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.service.RssJobService;
+import de.bernd.shandschuh.sparserss.util.FeedRefreshSchedule;
 
 public class Util {
 
@@ -139,7 +140,7 @@ public class Util {
 	////////////////////////////////////////////////////////
 
 	public static boolean isCurrentlyRefreshing(Activity activity) {
-		return RssJobService.isRunning();
+		return RssJobService.isUserVisibleRefreshRunning();
 	}
 
 	private static Boolean LIGHTTHEME;
@@ -463,14 +464,20 @@ public class Util {
 
 	public static final int PERIODIC_JOB_ID = 1;
 
-	private static final int IMMEDIATE_JOB_ID = 2;
+	public static final int IMMEDIATE_JOB_ID = 2;
+
+	public static boolean isImmediateRefreshJobId(int jobId) {
+		return jobId == IMMEDIATE_JOB_ID;
+	}
 
 	/** Schedules or cancels the periodic refresh to match the stored settings. */
 	public static void applyRefreshSettings(Context context) {
 		if (PreferenceManager.getDefaultSharedPreferences(context).getBoolean(Strings.SETTINGS_REFRESHENABLED, false)) {
-			scheduleJob(context, true);
+			enqueueJob(context, true, true);
+			context.sendBroadcast(new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE));
 		} else {
 			context.getSystemService(JobScheduler.class).cancel(PERIODIC_JOB_ID);
+			context.getSystemService(JobScheduler.class).cancel(IMMEDIATE_JOB_ID);
 		}
 	}
 
@@ -479,20 +486,47 @@ public class Util {
 	 * Use on app start when automatic refresh is enabled; prefer {@link #applyRefreshSettings} when the user changes settings.
 	 */
 	public static void ensurePeriodicRefreshScheduled(Context context) {
-		if (!PreferenceManager.getDefaultSharedPreferences(context).getBoolean(Strings.SETTINGS_REFRESHENABLED, false)) {
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		if (!prefs.getBoolean(Strings.SETTINGS_REFRESHENABLED, false)) {
 			return;
 		}
 		JobScheduler tm = context.getSystemService(JobScheduler.class);
+		boolean periodicPending = false;
 		for (JobInfo job : tm.getAllPendingJobs()) {
 			if (job.getId() == PERIODIC_JOB_ID) {
 				if (schedulesPeriodicRefresh() && job.isPeriodic()) {
-					return;
+					periodicPending = true;
+					break;
 				}
 				tm.cancel(PERIODIC_JOB_ID);
 				break;
 			}
 		}
-		enqueueJob(context, true, true);
+		if (!periodicPending) {
+			enqueueJob(context, true, true);
+		}
+		scheduleOverdueAutoRefreshIfNeeded(context, prefs);
+	}
+
+	/** Runs a one-shot refresh when the interval has elapsed but JobScheduler has not fired yet (common under Doze). */
+	static void scheduleOverdueAutoRefreshIfNeeded(Context context, SharedPreferences prefs) {
+		if (prefs.getBoolean(Strings.SETTINGS_REFRESHONPENENABLED, false)) {
+			return;
+		}
+		if (RssJobService.isRunning()) {
+			return;
+		}
+		long intervalMs = refreshIntervalMs(prefs);
+		long lastRefresh = prefs.getLong(Strings.PREFERENCE_LASTSCHEDULEDREFRESH, 0);
+		if (!FeedRefreshSchedule.isOverdue(lastRefresh, intervalMs, System.currentTimeMillis())) {
+			return;
+		}
+		enqueueJob(context, false, true);
+	}
+
+	static long refreshIntervalMs(SharedPreferences prefs) {
+		return FeedRefreshSchedule.parseIntervalMs(
+				prefs.getString(Strings.SETTINGS_REFRESHINTERVAL, SIXTYMINUTES), SIXTYMINUTES);
 	}
 
 	public static void scheduleJob(Context context, final boolean doShedule) {
@@ -501,7 +535,9 @@ public class Util {
 
 	public static void scheduleJob(Context context, final boolean doShedule, final boolean applyAutoRefreshExclusions) {
 		enqueueJob(context, doShedule, applyAutoRefreshExclusions);
-		context.sendBroadcast(new Intent(Strings.ACTION_REFRESHFEEDS).setPackage(context.getPackageName()));
+		if (!doShedule) {
+			context.sendBroadcast(new Intent(Strings.ACTION_REFRESHFEEDS).setPackage(context.getPackageName()));
+		}
 		context.sendBroadcast(new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE));
 	}
 
@@ -525,13 +561,7 @@ public class Util {
 
 		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
 
-		int time = 3600000;
-		try {
-		    // 900000  = 1000ms * 60s * 15m = 15 min
-			time = Math.max(900000, Integer.parseInt(prefs.getString(Strings.SETTINGS_REFRESHINTERVAL, SIXTYMINUTES)));
-		} catch (Exception exception) {
-			Log.d(TAG, "EXP2 " + exception.toString());
-		}
+		int time = (int) refreshIntervalMs(prefs);
 		Log.d("Util", "Util . SCHEDULEJOB " + time);
 
         if (doShedule) {
@@ -541,6 +571,7 @@ public class Util {
 				jobBuilder.setMinimumLatency(time);
 				jobBuilder.setOverrideDeadline(time * 2);
 			}
+			jobBuilder.setPersisted(true);
         }
 
 		PersistableBundle extras = new PersistableBundle();
