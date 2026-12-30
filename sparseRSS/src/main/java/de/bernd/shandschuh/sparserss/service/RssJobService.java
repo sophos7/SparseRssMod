@@ -58,6 +58,7 @@ import java.util.Map;
 
 import de.bernd.shandschuh.sparserss.util.FeedHttpFetch;
 import de.bernd.shandschuh.sparserss.util.FeedHttpFetch.FeedHttpResponse;
+import de.bernd.shandschuh.sparserss.util.FeedRefreshGuard;
 import de.bernd.shandschuh.sparserss.util.FeedRefreshSelection;
 import de.bernd.shandschuh.sparserss.EntryActivity;
 import de.bernd.shandschuh.sparserss.R;
@@ -187,7 +188,16 @@ public class RssJobService extends JobService {
     public static final int NOTIFICATION_ID = 8282;
 
 
-    private void doTheWork(JobParameters params){
+    private void doTheWork(final JobParameters params){
+        FeedRefreshGuard.runExclusive(new Runnable() {
+            @Override
+            public void run() {
+                doTheWorkExclusive(params);
+            }
+        });
+    }
+
+    private void doTheWorkExclusive(JobParameters params){
 
         Log.i(TAG, "doTheWork");
 
