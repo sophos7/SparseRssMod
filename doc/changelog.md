@@ -1,5 +1,13 @@
 Changelog - Sparse RSS Mod
 ==========================
+2.47
+* Delete cached PDFs after process restart
+* Skip storing PDF responses as article full text
+
+2.46
+* Fixed crash when opening articles with very large stored full text
+* Open PDF article links in the app
+
 2.45
 * Updated to current Android (target API 36, edge-to-edge, predictive back)
 * Updated all libraries
