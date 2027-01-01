@@ -36,6 +36,7 @@ import com.amulyakhare.textdrawable.TextDrawable;
 
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedData.FeedColumns;
+import de.bernd.shandschuh.sparserss.util.EntryQueries;
 
 public class ParentActivity extends AppCompatActivity {
 
@@ -218,7 +219,7 @@ public class ParentActivity extends AppCompatActivity {
                 Uri contenUri = ContentUris.withAppendedId(uri, id);
                 //System.out.println(".." + position + " " + id + " " + contenUri);
 
-                Cursor entryCursor = getContentResolver().query(contenUri, null, null, null, null);
+                Cursor entryCursor = getContentResolver().query(contenUri, EntryQueries.LINK_AND_FEED_PROJECTION, null, null, null);
                 String link = "";
                 if (entryCursor.moveToFirst()) {
                     int linkPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.LINK);

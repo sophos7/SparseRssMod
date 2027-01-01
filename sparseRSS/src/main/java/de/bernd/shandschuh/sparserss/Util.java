@@ -52,6 +52,7 @@ import java.util.Date;
 
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.service.RssJobService;
+import de.bernd.shandschuh.sparserss.util.EntryQueries;
 import de.bernd.shandschuh.sparserss.util.FeedRefreshSchedule;
 
 public class Util {
@@ -366,7 +367,7 @@ public class Util {
 			return 0;
 		}
 		Uri selectUri = FeedData.EntryColumns.ENTRY_CONTENT_URI(id);
-		Cursor entryCursor = context.getContentResolver().query(selectUri, null, null, null, null);
+		Cursor entryCursor = context.getContentResolver().query(selectUri, EntryQueries.FEED_ID_PROJECTION, null, null, null);
 
 		int feedIdPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.FEED_ID);
 

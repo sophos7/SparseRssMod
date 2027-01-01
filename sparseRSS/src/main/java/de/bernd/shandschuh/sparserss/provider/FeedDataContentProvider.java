@@ -44,6 +44,7 @@ import android.os.Environment;
 import android.text.TextUtils;
 import de.bernd.shandschuh.sparserss.Strings;
 import de.bernd.shandschuh.sparserss.util.EntryDuplicates;
+import de.bernd.shandschuh.sparserss.util.EntryQueries;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -119,7 +120,11 @@ public class FeedDataContentProvider extends ContentProvider {
 		public void onOpen(SQLiteDatabase database) {
 			super.onOpen(database);
 			if (!database.isReadOnly()) {
-				removeDuplicateEntries(database);
+				try {
+					removeDuplicateEntries(database);
+				} catch (RuntimeException e) {
+					// A single oversized article must not keep the app from opening.
+				}
 				ensureUniqueEntryLinks(database);
 			}
 		}
@@ -209,14 +214,7 @@ public class FeedDataContentProvider extends ContentProvider {
 		}
 
 		private void removeDuplicateEntries(SQLiteDatabase database) {
-			Cursor cursor = database.query(TABLE_ENTRIES, new String[] {
-					FeedData.EntryColumns._ID,
-					FeedData.EntryColumns.FEED_ID,
-					FeedData.EntryColumns.LINK,
-					FeedData.EntryColumns.FAVORITE,
-					FeedData.EntryColumns.READDATE,
-					FeedData.EntryColumns.FULLTEXT
-			}, null, null, null, null, null);
+			Cursor cursor = database.query(TABLE_ENTRIES, EntryQueries.DUPLICATE_SCAN_PROJECTION, null, null, null, null, null);
 			List<EntryDuplicates.Row> rows = new ArrayList<EntryDuplicates.Row>();
 			while (cursor.moveToNext()) {
 				rows.add(new EntryDuplicates.Row(
@@ -225,7 +223,7 @@ public class FeedDataContentProvider extends ContentProvider {
 						cursor.getString(2),
 						cursor.getInt(3) != 0,
 						cursor.isNull(4) ? null : cursor.getLong(4),
-						cursor.getString(5)));
+						null));
 			}
 			cursor.close();
 
@@ -239,12 +237,23 @@ public class FeedDataContentProvider extends ContentProvider {
 				} else {
 					values.put(FeedData.EntryColumns.READDATE, update.readDate);
 				}
-				if (update.fulltext == null) {
-					values.putNull(FeedData.EntryColumns.FULLTEXT);
-				} else {
-					values.put(FeedData.EntryColumns.FULLTEXT, update.fulltext);
-				}
 				database.update(TABLE_ENTRIES, values, FeedData.EntryColumns._ID + "=?", new String[] { Long.toString(update.id) });
+			}
+			if (!cleanup.idsToDelete.isEmpty()) {
+				database.execSQL("UPDATE " + TABLE_ENTRIES + " SET " + FeedData.EntryColumns.FULLTEXT + " = ("
+						+ "SELECT src." + FeedData.EntryColumns.FULLTEXT + " FROM " + TABLE_ENTRIES + " AS src"
+						+ " WHERE src." + FeedData.EntryColumns.FEED_ID + " = " + TABLE_ENTRIES + "." + FeedData.EntryColumns.FEED_ID
+						+ " AND src." + FeedData.EntryColumns.LINK + " = " + TABLE_ENTRIES + "." + FeedData.EntryColumns.LINK
+						+ " AND src." + FeedData.EntryColumns._ID + " <> " + TABLE_ENTRIES + "." + FeedData.EntryColumns._ID
+						+ " AND src." + FeedData.EntryColumns.FULLTEXT + " IS NOT NULL"
+						+ " AND src." + FeedData.EntryColumns.FULLTEXT + " <> ''"
+						+ " ORDER BY src." + FeedData.EntryColumns._ID + " ASC LIMIT 1)"
+						+ " WHERE (" + FeedData.EntryColumns.FULLTEXT + " IS NULL OR " + FeedData.EntryColumns.FULLTEXT + " = '')"
+						+ " AND " + FeedData.EntryColumns.LINK + " IS NOT NULL AND " + FeedData.EntryColumns.LINK + " <> ''"
+						+ " AND EXISTS (SELECT 1 FROM " + TABLE_ENTRIES + " AS dup"
+						+ " WHERE dup." + FeedData.EntryColumns.FEED_ID + " = " + TABLE_ENTRIES + "." + FeedData.EntryColumns.FEED_ID
+						+ " AND dup." + FeedData.EntryColumns.LINK + " = " + TABLE_ENTRIES + "." + FeedData.EntryColumns.LINK
+						+ " AND dup." + FeedData.EntryColumns._ID + " <> " + TABLE_ENTRIES + "." + FeedData.EntryColumns._ID + ")");
 			}
 			for (int i = 0, n = cleanup.idsToDelete.size(); i < n; i++) {
 				String entryId = Long.toString(cleanup.idsToDelete.get(i));

@@ -59,6 +59,7 @@ import androidx.annotation.ColorInt;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedData.EntryColumns;
 import de.bernd.shandschuh.sparserss.provider.FeedData.FeedColumns;
+import de.bernd.shandschuh.sparserss.util.EntryQueries;
 import de.jetwick.snacktory.ArticleTextExtractor;
 import de.jetwick.snacktory.JResult;
 
@@ -143,13 +144,14 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 	 * @param bResetSearchFilter true im cons f?r createManagedCursor()
 	 */
 	public EntriesListAdapter(Activity context, Uri uri, boolean showFeedInfo, boolean autoreload, int layout, int iFeedFilter, boolean bResetSearchFilter) {
-		super(context, layout, createCursor(context, uri, true, iFeedFilter, bResetSearchFilter), FLAG_REGISTER_CONTENT_OBSERVER);
+		super(context, layout, createCursor(context, uri, true, iFeedFilter, bResetSearchFilter, showFeedInfo), FLAG_REGISTER_CONTENT_OBSERVER);
 		mAutoreload = autoreload;
 
 		today = Util.startOfToday();
 
 		showRead = true;
 		this.uri = uri;
+		this.showFeedInfo = showFeedInfo;
 
 		Cursor cursor = getCursor();
 		// System.out.println("Count: " + cursor.getCount());
@@ -163,7 +165,6 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 		idColumn = cursor.getColumnIndex(FeedData.EntryColumns._ID);
 		linkColumn = cursor.getColumnIndex(FeedData.EntryColumns.LINK);
 		grafikLinkColumn = cursor.getColumnIndex(FeedData.EntryColumns.GRAFIKLINK);
-		this.showFeedInfo = showFeedInfo;
 		if (showFeedInfo) {
 			feedIconColumn = cursor.getColumnIndex(FeedData.FeedColumns.ICON);
 			feedNameColumn = cursor.getColumnIndex(FeedData.FeedColumns.NAME);
@@ -209,7 +210,7 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 	/** filled in createManagedCursor */
 	private static String mStrSortOrder="";
 
-	private static final String[] ID_PROJECTION = {FeedData.EntryColumns._ID};
+	private static final String[] ID_PROJECTION = EntryQueries.ID_PROJECTION;
 
 	/**
 	 * @param uri Uri durchreichen, wird erst später in mUri gesetzt!
@@ -397,7 +398,7 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 
 	/** Runs the query again and swaps in the new cursor. */
 	public void reload() {
-		changeCursor(createCursor(mActivity, uri, showRead, mFeedFilter, false));
+		changeCursor(createCursor(mActivity, uri, showRead, mFeedFilter, false, showFeedInfo));
 	}
 
 	@Override
@@ -427,7 +428,7 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 		return mSelectionFilter;
 	}
 	
-	private static Cursor createCursor(Activity context, Uri uri, boolean showRead, int iFeedFilter, boolean bResetSearchFilter) {
+	private static Cursor createCursor(Activity context, Uri uri, boolean showRead, int iFeedFilter, boolean bResetSearchFilter, boolean showFeedInfo) {
 		mActivity = context;
 		mStrSortOrder=new StringBuilder(PreferenceManager.getDefaultSharedPreferences(context).getBoolean(Strings.SETTINGS_PRIORITIZE, false) ? SQLREAD : Strings.EMPTY).append(FeedData.EntryColumns.DATE).append(Strings.DB_DESC).toString();
 		mFeedFilter=iFeedFilter;
@@ -459,7 +460,7 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 
 		ermittleAlleIDs(uri);
 
-		return context.getContentResolver().query(uri, null, selection, null, mStrSortOrder);
+		return context.getContentResolver().query(uri, EntryQueries.listProjection(showFeedInfo), selection, null, mStrSortOrder);
 	}
 	
 	public static String[]TOPFEED_PROJECTION={"_ID", FeedData.FeedColumns.TOPFEED, FeedData.FeedColumns.SYNC};
@@ -535,7 +536,7 @@ public class EntriesListAdapter extends ResourceCursorAdapter {
 		String strAbstract=cursor.getString(abstractColumnPosition);
 		String linkGrafik=null;
 		int cut=200;
-		if(strAbstract==null){
+		if(strAbstract==null && fulltextColumnPosition >= 0){
 			strAbstract=cursor.getString(fulltextColumnPosition);
 		}
 		if(strAbstract!=null){

@@ -53,6 +53,7 @@ import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
 import de.bernd.shandschuh.sparserss.util.BackgroundTask;
 import de.bernd.shandschuh.sparserss.util.Diagnostics;
+import de.bernd.shandschuh.sparserss.util.EntryQueries;
 import de.bernd.shandschuh.sparserss.util.HtmlUtils;
 import de.jetwick.snacktory.HtmlFetcher;
 import de.jetwick.snacktory.JResult;
@@ -265,7 +266,7 @@ public class EntryPagerAdapter extends PagerAdapter {
         // entryCursor = mContext.getContentResolver().query(mParentUri, null,
         // EntriesListAdapter.READDATEISNULL, null, sortOrder);
         // }
-        entryCursor = mContext.getContentResolver().query(mParentUri, null, mSelectionFilter, null, sortOrder);
+        entryCursor = mContext.getContentResolver().query(mParentUri, EntryQueries.ID_PROJECTION, mSelectionFilter, null, sortOrder);
 
         int position = -1;
         if (entryCursor.moveToFirst()) {
@@ -289,18 +290,16 @@ public class EntryPagerAdapter extends PagerAdapter {
             return null;
         }
 
-        Cursor entryCursor;
         String id = ermittleIdZuPositionInArray(position);
         if (id == null) {
             return null;
         }
         Uri uri = ContentUris.withAppendedId(mParentUri, Long.parseLong(id));
-        entryCursor = mContext.getContentResolver().query(uri, null, null, null, null);
+        Cursor entryCursor = mContext.getContentResolver().query(uri, EntryQueries.ARTICLE_WITHOUT_FULLTEXT_PROJECTION, null, null, null);
 
-        if (entryCursor.moveToFirst()) {
+        if (entryCursor != null && entryCursor.moveToFirst()) {
             final int linkPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.LINK);
             final int abstractPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.ABSTRACT);
-            final int fulltextPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.FULLTEXT);
             final int grafikPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.GRAFIKLINK);
             final int datePosition = entryCursor.getColumnIndex(FeedData.EntryColumns.DATE);
             final int titlePosition = entryCursor.getColumnIndex(FeedData.EntryColumns.TITLE);
@@ -315,7 +314,7 @@ public class EntryPagerAdapter extends PagerAdapter {
             dto.link = link;
 
             String abstractText = entryCursor.getString(abstractPosition);
-            String fullText = entryCursor.getString(fulltextPosition);
+            String fullText = readFulltext(uri);
 
             String linkGrafik = entryCursor.getString(grafikPosition);
             dto.linkGrafik = linkGrafik;
@@ -377,8 +376,55 @@ public class EntryPagerAdapter extends PagerAdapter {
 
             return dto;
         }
-        entryCursor.close();
+        if (entryCursor != null) {
+            entryCursor.close();
+        }
         return null;
+    }
+
+    private String readFulltext(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = mContext.getContentResolver().query(uri, new String[] { FeedData.EntryColumns.FULLTEXT }, null, null, null);
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                return cursor.getString(0);
+            }
+            return null;
+        } catch (RuntimeException e) {
+            if (!isRowTooBig(e)) {
+                throw e;
+            }
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        try {
+            cursor = mContext.getContentResolver().query(uri, EntryQueries.TRUNCATED_FULLTEXT_PROJECTION, null, null, null);
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                return cursor.getString(0);
+            }
+        } catch (RuntimeException ignored) {
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return null;
+    }
+
+    private static boolean isRowTooBig(Throwable error) {
+        while (error != null) {
+            if (error instanceof android.database.sqlite.SQLiteBlobTooBigException) {
+                return true;
+            }
+            String message = error.getMessage();
+            if (message != null && message.contains("Row too big")) {
+                return true;
+            }
+            error = error.getCause();
+        }
+        return false;
     }
 
     private void refreshLayout(DtoEntry dtoEntry, ViewGroup layout) {
@@ -997,7 +1043,7 @@ public class EntryPagerAdapter extends PagerAdapter {
         // cursor = mContext.getContentResolver().query(mParentUri, null,
         // EntriesListAdapter.READDATEISNULL, null, sortOrder);
         // }
-        cursor = mContext.getContentResolver().query(mParentUri, new String[] {FeedData.EntryColumns._ID}, mSelectionFilter, null, sortOrder);
+        cursor = mContext.getContentResolver().query(mParentUri, EntryQueries.ID_PROJECTION, mSelectionFilter, null, sortOrder);
 
         cursor.moveToFirst();
         while (cursor.isAfterLast() == false) {
