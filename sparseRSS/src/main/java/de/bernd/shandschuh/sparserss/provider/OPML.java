@@ -40,9 +40,12 @@ import org.xml.sax.helpers.DefaultHandler;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Xml;
 import de.bernd.shandschuh.sparserss.Strings;
+import de.bernd.shandschuh.sparserss.Util;
+import de.bernd.shandschuh.sparserss.util.OpmlFeedSettings;
 
 public class OPML {
 	private static final String START = "<?xml version=\"1.0\" encoding=\"utf-8\"?><opml version=\"1.1\"><head><title>Sparse RSS export</title><dateCreated>";
@@ -71,16 +74,24 @@ public class OPML {
 	}
 	
 	public static void exportToStream(OutputStream outputStream, Context context) throws IOException {
-		Cursor cursor = context.getContentResolver().query(FeedData.FeedColumns.CONTENT_URI, new String[] {FeedData.FeedColumns._ID, FeedData.FeedColumns.NAME, FeedData.FeedColumns.URL, FeedData.FeedColumns.WIFIONLY}, null, null, null);
+		Cursor cursor = context.getContentResolver().query(FeedData.FeedColumns.CONTENT_URI, new String[] {
+			FeedData.FeedColumns._ID,
+			FeedData.FeedColumns.NAME,
+			FeedData.FeedColumns.URL,
+			FeedData.FeedColumns.WIFIONLY,
+			FeedData.FeedColumns.TOPFEED,
+			FeedData.FeedColumns.SYNC,
+			FeedData.FeedColumns.NOAUTOREFRESH
+		}, null, null, null);
 		
 		try {
-			writeData(outputStream, cursor);
+			writeData(outputStream, cursor, context);
 		} finally {
 			cursor.close();
 		}
 	}
 	
-	private static void writeData(OutputStream outputStream, Cursor cursor) throws IOException {
+	private static void writeData(OutputStream outputStream, Cursor cursor, Context context) throws IOException {
 		StringBuilder builder = new StringBuilder(START);
 		
 		builder.append(System.currentTimeMillis());
@@ -91,6 +102,15 @@ public class OPML {
 			builder.append(cursor.isNull(1) ? Strings.EMPTY : TextUtils.htmlEncode(cursor.getString(1)));
 			builder.append(OUTLINE_XMLURL);
 			builder.append(TextUtils.htmlEncode(cursor.getString(2)));
+			String feedId = cursor.getString(0);
+			builder.append("\" ").append(OpmlFeedSettings.TOP_FEED).append("=\"").append(TextUtils.htmlEncode(OpmlFeedSettings.booleanAttribute(cursor.getInt(4) == 1)));
+			builder.append("\" ").append(OpmlFeedSettings.OFFLINE).append("=\"").append(TextUtils.htmlEncode(OpmlFeedSettings.booleanAttribute(cursor.getInt(5) == 1)));
+			builder.append("\" ").append(OpmlFeedSettings.NO_AUTO_REFRESH).append("=\"").append(TextUtils.htmlEncode(OpmlFeedSettings.booleanAttribute(!cursor.isNull(6) && cursor.getInt(6) == 1)));
+			builder.append("\" ").append(OpmlFeedSettings.READER_MODE).append("=\"").append(TextUtils.htmlEncode(String.valueOf(Util.getViewerPrefs(context, feedId))));
+			builder.append("\" ").append(OpmlFeedSettings.SHOW_COVER).append("=\"").append(TextUtils.htmlEncode(OpmlFeedSettings.booleanAttribute(Util.getShowCoverPreference(context, feedId))));
+			if (Util.hasShowPicsOverride(context, feedId)) {
+				builder.append("\" ").append(OpmlFeedSettings.SHOW_PICTURES).append("=\"").append(TextUtils.htmlEncode(OpmlFeedSettings.booleanAttribute(Util.showPics(context, feedId))));
+			}
 			if (cursor.getInt(3) == 1) {
 				builder.append(OUTLINE_CATEGORY);
 				builder.append(ATTRIBUTE_CATEGORY_VALUE);
@@ -143,11 +163,59 @@ public class OPML {
 					
 					Cursor cursor = context.getContentResolver().query(FeedData.FeedColumns.CONTENT_URI, null, new StringBuilder(FeedData.FeedColumns.URL).append(Strings.DB_ARG).toString(), new String[] {url}, null);
 					
-					if (!cursor.moveToFirst()) {
-						context.getContentResolver().insert(FeedData.FeedColumns.CONTENT_URI, values);
+					String feedId;
+					boolean existing = cursor.moveToFirst();
+					
+					if (!existing) {
+						Uri insert = context.getContentResolver().insert(FeedData.FeedColumns.CONTENT_URI, values);
+						feedId = insert.getLastPathSegment();
+					} else {
+						feedId = cursor.getString(cursor.getColumnIndexOrThrow(FeedData.FeedColumns._ID));
 					}
 					cursor.close();
+					
+					applyImportedFeedSettings(feedId, attributes, existing);
 				}
+			}
+		}
+		
+		private void applyImportedFeedSettings(String feedId, Attributes attributes, boolean existing) {
+			ContentValues update = new ContentValues();
+			
+			if (existing) {
+				update.put(FeedData.FeedColumns.WIFIONLY, ATTRIBUTE_CATEGORY_VALUE.equals(attributes.getValue(Strings.EMPTY, ATTRIBUTE_CATEGORY)) ? 1 : 0);
+			}
+			Boolean topFeed = OpmlFeedSettings.parseBooleanAttribute(attributes.getValue(Strings.EMPTY, OpmlFeedSettings.TOP_FEED));
+			
+			if (topFeed != null) {
+				update.put(FeedData.FeedColumns.TOPFEED, topFeed.booleanValue() ? 1 : 0);
+			}
+			Boolean offline = OpmlFeedSettings.parseBooleanAttribute(attributes.getValue(Strings.EMPTY, OpmlFeedSettings.OFFLINE));
+			
+			if (offline != null) {
+				update.put(FeedData.FeedColumns.SYNC, offline.booleanValue() ? 1 : 0);
+			}
+			Boolean noAutoRefresh = OpmlFeedSettings.parseBooleanAttribute(attributes.getValue(Strings.EMPTY, OpmlFeedSettings.NO_AUTO_REFRESH));
+			
+			if (noAutoRefresh != null) {
+				update.put(FeedData.FeedColumns.NOAUTOREFRESH, noAutoRefresh.booleanValue() ? 1 : 0);
+			}
+			if (update.size() > 0) {
+				context.getContentResolver().update(FeedData.FeedColumns.CONTENT_URI(feedId), update, null, null);
+			}
+			Integer readerMode = OpmlFeedSettings.parseReaderMode(attributes.getValue(Strings.EMPTY, OpmlFeedSettings.READER_MODE));
+			if (readerMode != null) {
+				Util.setViewerPrefs(context, feedId, readerMode.intValue());
+			}
+			Boolean showCover = OpmlFeedSettings.parseBooleanAttribute(attributes.getValue(Strings.EMPTY, OpmlFeedSettings.SHOW_COVER));
+			if (showCover != null) {
+				Util.setShowCover(context, feedId, showCover.booleanValue());
+			}
+			String showPicturesAttribute = attributes.getValue(Strings.EMPTY, OpmlFeedSettings.SHOW_PICTURES);
+			if (OpmlFeedSettings.showPicturesLeavesFeedUnset(showPicturesAttribute)) {
+				Util.clearShowPics(context, feedId);
+			} else {
+				Util.setShowPics(context, feedId, OpmlFeedSettings.parseBooleanAttribute(showPicturesAttribute).booleanValue());
 			}
 		}
 		

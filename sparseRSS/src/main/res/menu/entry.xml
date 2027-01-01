@@ -15,23 +15,14 @@
             app:showAsAction="ifRoom"
             android:title="Feed"/>
         <item
-            android:id="@+id/menu_amp"
-            android:icon="@android:drawable/ic_menu_gallery"
+            android:id="@+id/menu_readability4j"
             app:showAsAction="ifRoom"
-            android:title="AMP"/>
+            android:title="Readability"/>
         <item
             android:id="@+id/menu_readability"
             android:icon="@drawable/readability_400"
             app:showAsAction="ifRoom"
-            android:title="Readability"/>
-        <item
-            android:id="@+id/menu_readability4j"
-            app:showAsAction="ifRoom"
-            android:title="Readability4J"/>
-        <item
-            android:id="@+id/menu_googleweblight"
-            app:showAsAction="ifRoom"
-            android:title="Google Weblight"/>
+            android:title="Readability Classic"/>
     </group>
 
     <group android:checkableBehavior="all" >

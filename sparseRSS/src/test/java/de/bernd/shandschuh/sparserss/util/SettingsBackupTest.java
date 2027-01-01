@@ -58,4 +58,26 @@ public class SettingsBackupTest {
 
 		assertThrows(JSONException.class, () -> SettingsBackup.fromJson(json));
 	}
+
+	@Test
+	public void keepsGlobalReaderAndListPreferences() throws Exception {
+		Map<String, Object> prefs = new HashMap<>();
+		prefs.put("PREFERENCE_SCROLL_PAGE", true);
+		prefs.put("PREFERENCE_TEASER", false);
+		prefs.put("PREFERENCE_TEST_LIST_PREFS", true);
+		prefs.put("PREFERENCE_BROWSER_PACKAGE", "com.android.chrome");
+		prefs.put("PREFERENCE_VIEWER_PREFS7", 7);
+		prefs.put("SETTINGS_SHOW_COVER7", false);
+		prefs.put("SETTINGS_SHOW_PICTURES7", true);
+
+		Map<String, Object> restored = SettingsBackup.fromJson(SettingsBackup.toJson(prefs));
+
+		assertEquals(true, restored.get("PREFERENCE_SCROLL_PAGE"));
+		assertEquals(false, restored.get("PREFERENCE_TEASER"));
+		assertEquals(true, restored.get("PREFERENCE_TEST_LIST_PREFS"));
+		assertEquals("com.android.chrome", restored.get("PREFERENCE_BROWSER_PACKAGE"));
+		assertEquals(false, restored.containsKey("PREFERENCE_VIEWER_PREFS7"));
+		assertEquals(false, restored.containsKey("SETTINGS_SHOW_COVER7"));
+		assertEquals(false, restored.containsKey("SETTINGS_SHOW_PICTURES7"));
+	}
 }

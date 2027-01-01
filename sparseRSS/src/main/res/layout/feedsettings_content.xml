@@ -96,6 +96,12 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:text="@string/topfeeds" />
+        <CheckBox
+	android:layout_margin="5dp"
+	android:id="@+id/showpicturescheckbox"
+	android:layout_width="fill_parent"
+	android:layout_height="wrap_content"
+	android:text="@string/showpictures" />
         
         <CheckBox
 	        android:layout_margin="5dp"

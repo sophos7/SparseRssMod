@@ -37,6 +37,7 @@ import com.amulyakhare.textdrawable.TextDrawable;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedData.FeedColumns;
 import de.bernd.shandschuh.sparserss.util.EntryQueries;
+import de.bernd.shandschuh.sparserss.util.ReaderModes;
 
 public class ParentActivity extends AppCompatActivity {
 
@@ -251,13 +252,13 @@ public class ParentActivity extends AppCompatActivity {
                     }
 
                     // aufrufart nur noch aus Prefs... TODO DB Part entfernen
-                    aufrufart = Util.getViewerPrefs(ParentActivity.this, "" + feedid);
+                    aufrufart = ReaderModes.migrate(Util.getViewerPrefs(ParentActivity.this, "" + feedid));
 
                     // mark read 2
                     ((EntriesListAdapter) mAdapter).markAsRead(id);
 
                     link = EntryActivity.fixLink(link);
-                    if (aufrufart == 1) {
+                    if (aufrufart == ReaderModes.BROWSER) {
                         // // Browser ?ffnen
                         getContentResolver().update(ContentUris.withAppendedId(uri, id),
                                 RSSOverview.getReadContentValues(), null, null);

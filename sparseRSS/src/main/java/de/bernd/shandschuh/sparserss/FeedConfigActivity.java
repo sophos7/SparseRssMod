@@ -44,6 +44,7 @@ import android.widget.Toast;
 import de.bernd.shandschuh.sparserss.R;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.util.FeedHttpAuth;
+import de.bernd.shandschuh.sparserss.util.ReaderModes;
 
 public class FeedConfigActivity extends Activity {
 	private static final String WASACTIVE = "wasactive";
@@ -62,6 +63,7 @@ public class FeedConfigActivity extends Activity {
 	private CheckBox syncCheckBox;
 //	private CheckBox cardViewCheckBox;
 	private CheckBox topfeedCheckBox;
+	private CheckBox showPicturesCheckBox;
 	
 	private Spinner spinner;
 	
@@ -84,10 +86,11 @@ public class FeedConfigActivity extends Activity {
 //		cardViewCheckBox = (CheckBox) findViewById(R.id.cardviewcheckbox);
 //		cardViewCheckBox.setChecked(Util.getTestListPrefs(getApplicationContext()));
 		topfeedCheckBox = (CheckBox) findViewById(R.id.topfeedcheckbox);
+		showPicturesCheckBox = (CheckBox) findViewById(R.id.showpicturescheckbox);
 		
 		spinner = (Spinner) findViewById(R.id.spinner1);
 		
-	    String[] mStrings = {"Feed", "Browser", "Mobilize", "Instapaper", "Readability", "AMP", "GoogleWeblight", "Readability4J"};  // 0..7
+	    String[] mStrings = {"Feed", "Readability", "Readability Classic", "Browser"};
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_spinner_item, mStrings);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -108,7 +111,9 @@ public class FeedConfigActivity extends Activity {
 			}
 			
 			setTitle(R.string.newfeed_title);
-			restoreInstanceState(savedInstanceState);
+			if (!restoreInstanceState(savedInstanceState)) {
+				showPicturesCheckBox.setChecked(Util.showPics(this));
+			}
 			((Button) findViewById(R.id.button_ok)).setOnClickListener(new OnClickListener() {
 				public void onClick(View v) {
 					String authUser = authUserEditText.getText().toString();
@@ -131,7 +136,8 @@ public class FeedConfigActivity extends Activity {
 						values.put(FeedData.FeedColumns.WIFIONLY, refreshOnlyWifiCheckBox.isChecked() ? 1 : 0);
 						values.put(FeedData.FeedColumns.NOAUTOREFRESH, noAutoRefreshCheckBox.isChecked() ? 1 : 0);
 						values.put(FeedData.FeedColumns.SYNC, syncCheckBox.isChecked() ? 1 : 0);
-						values.put(FeedData.FeedColumns.BEIMLADEN, spinner.getSelectedItemPosition() );
+						int stored = ReaderModes.storedFromSpinner(spinner.getSelectedItemPosition());
+						values.put(FeedData.FeedColumns.BEIMLADEN, stored);
 						values.put(FeedData.FeedColumns.TOPFEED, topfeedCheckBox.isChecked() ? 1 : 0);
 						values.put(FeedData.FeedColumns.URL, url);
 						values.put(FeedData.FeedColumns.ERROR, (String) null);
@@ -144,7 +150,8 @@ public class FeedConfigActivity extends Activity {
 						}
 						Uri insert = getContentResolver().insert(FeedData.FeedColumns.CONTENT_URI, values);
 						
-						Util.setViewerPrefs(FeedConfigActivity.this, insert.getLastPathSegment(), spinner.getSelectedItemPosition());
+						Util.setViewerPrefs(FeedConfigActivity.this, insert.getLastPathSegment(), stored);
+						Util.setShowPics(FeedConfigActivity.this, insert.getLastPathSegment(), showPicturesCheckBox.isChecked());
 
 						setResult(RESULT_OK);
 						finish();
@@ -162,7 +169,7 @@ public class FeedConfigActivity extends Activity {
 					nameEditText.setText(cursor.getString(0));
 					urlEditText.setText(cursor.getString(1));
 					refreshOnlyWifiCheckBox.setChecked(cursor.getInt(2) == 1);
-			        spinner.setSelection(cursor.getInt(3));
+			        spinner.setSelection(ReaderModes.spinnerFromStored(cursor.getInt(3)));
 					syncCheckBox.setChecked(cursor.getInt(4) == 1);
 					topfeedCheckBox.setChecked(cursor.getInt(5) == 1);
 					if (!cursor.isNull(6)) {
@@ -178,7 +185,10 @@ public class FeedConfigActivity extends Activity {
 					Toast.makeText(FeedConfigActivity.this, R.string.error, Toast.LENGTH_LONG).show();
 					finish();
 				}
-				spinner.setSelection(Util.getViewerPrefs(FeedConfigActivity.this, uri.getLastPathSegment()));
+				int stored = ReaderModes.migrate(Util.getViewerPrefs(FeedConfigActivity.this, uri.getLastPathSegment()));
+				Util.setViewerPrefs(FeedConfigActivity.this, uri.getLastPathSegment(), stored);
+				spinner.setSelection(ReaderModes.spinnerFromStored(stored));
+				showPicturesCheckBox.setChecked(Util.showPics(FeedConfigActivity.this, uri.getLastPathSegment()));
 			}
 			((Button) findViewById(R.id.button_ok)).setOnClickListener(new OnClickListener() {
 				public void onClick(View v) {
@@ -209,14 +219,16 @@ public class FeedConfigActivity extends Activity {
 						values.put(FeedData.FeedColumns.NOAUTOREFRESH, noAutoRefreshCheckBox.isChecked() ? 1 : 0);
 						values.put(FeedData.FeedColumns.SYNC, syncCheckBox.isChecked() ? 1 : 0);
 						values.put(FeedData.FeedColumns.TOPFEED, topfeedCheckBox.isChecked() ? 1 : 0);
-						values.put(FeedData.FeedColumns.BEIMLADEN, spinner.getSelectedItemPosition() );
+						int stored = ReaderModes.storedFromSpinner(spinner.getSelectedItemPosition());
+						values.put(FeedData.FeedColumns.BEIMLADEN, stored);
 						values.put(FeedData.FeedColumns.ERROR, (String) null);
 						putAuthColumns(values, authUser, authPassword);
 						getContentResolver().update(getIntent().getData(), values, null, null);
 
 						// getIntent().getData() content://de.bernd.shandschuh.sparserss.provider.FeedData/feeds/2
 						// getIntent().getData().getLastPathSegment()   2, der Pk des Datensatzes
-						Util.setViewerPrefs(FeedConfigActivity.this, getIntent().getData().getLastPathSegment(), spinner.getSelectedItemPosition());
+						Util.setViewerPrefs(FeedConfigActivity.this, getIntent().getData().getLastPathSegment(), stored);
+						Util.setShowPics(FeedConfigActivity.this, getIntent().getData().getLastPathSegment(), showPicturesCheckBox.isChecked());
 
 						//listViewCheckBox erstmal ohne db ?ber alle Feeds
 //						Util.setTestListPrefs(getApplicationContext(), cardViewCheckBox.isChecked());
@@ -265,6 +277,7 @@ public class FeedConfigActivity extends Activity {
 			spinner.setSelection(savedInstanceState.getInt(FeedData.FeedColumns.BEIMLADEN));
 			syncCheckBox.setChecked(savedInstanceState.getBoolean(FeedData.FeedColumns.SYNC));
 			topfeedCheckBox.setChecked(savedInstanceState.getBoolean(FeedData.FeedColumns.TOPFEED));
+			showPicturesCheckBox.setChecked(savedInstanceState.getBoolean("showpictures"));
 			return true;
 		} else {
 			return false;
@@ -283,6 +296,7 @@ public class FeedConfigActivity extends Activity {
 		outState.putInt(FeedData.FeedColumns.BEIMLADEN, spinner.getSelectedItemPosition());
 		outState.putBoolean(FeedData.FeedColumns.SYNC, syncCheckBox.isChecked());
 		outState.putBoolean(FeedData.FeedColumns.TOPFEED, topfeedCheckBox.isChecked());
+		outState.putBoolean("showpictures", showPicturesCheckBox.isChecked());
 	}
 
 }

@@ -53,6 +53,7 @@ import java.util.Date;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.service.RssJobService;
 import de.bernd.shandschuh.sparserss.util.EntryQueries;
+import de.bernd.shandschuh.sparserss.util.FeedPictures;
 import de.bernd.shandschuh.sparserss.util.FeedRefreshSchedule;
 
 public class Util {
@@ -287,18 +288,70 @@ public class Util {
 		return !ret; // disable != showPics
 	}
 
+	public static final String SETTINGS_SHOW_PICTURES = "SETTINGS_SHOW_PICTURES";
+
+	public static boolean showPics(Context context, String feedId) {
+		boolean globalShowPics = showPics(context);
+		if (feedId == null || feedId.length() == 0) {
+			return globalShowPics;
+		}
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		String key = SETTINGS_SHOW_PICTURES + feedId;
+		Boolean feedOverride = prefs.contains(key) ? Boolean.valueOf(prefs.getBoolean(key, globalShowPics)) : null;
+		return FeedPictures.showPics(globalShowPics, feedOverride);
+	}
+
+	public static void setShowPics(Context context, String feedId, boolean show) {
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		SharedPreferences.Editor editor = prefs.edit();
+		editor.putBoolean(SETTINGS_SHOW_PICTURES + feedId, show);
+		editor.commit();
+	}
+
+	public static boolean hasShowPicsOverride(Context context, String feedId) {
+		if (feedId == null || feedId.length() == 0) {
+			return false;
+		}
+		return PreferenceManager.getDefaultSharedPreferences(context).contains(SETTINGS_SHOW_PICTURES + feedId);
+	}
+
+	public static void clearShowPics(Context context, String feedId) {
+		if (feedId == null || feedId.length() == 0) {
+			return;
+		}
+		SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
+		editor.remove(SETTINGS_SHOW_PICTURES + feedId);
+		editor.commit();
+	}
+
+	public static void clearFeedPreferences(Context context, String feedId) {
+		if (feedId == null || feedId.length() == 0) {
+			return;
+		}
+		SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
+		editor.remove(PREFERENCE_VIEWER_PREFS + feedId);
+		editor.remove(SETTINGS_SHOW_COVER + feedId);
+		editor.commit();
+		clearShowPics(context, feedId);
+	}
+
 	public static final String SETTINGS_SHOW_COVER = "SETTINGS_SHOW_COVER";
 
 	/**
 	 * boolean per feed to load and show a Background Cover
 	 */
 	public static boolean showCover(Context context, String feedid) {
-		if (!showPics(context)) {
+		if (!showPics(context, feedid)) {
 			return false;
 		}
 		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
 		boolean ret = prefs.getBoolean(SETTINGS_SHOW_COVER + feedid, true);
 		return ret;
+	}
+
+	public static boolean getShowCoverPreference(Context context, String feedId) {
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		return prefs.getBoolean(SETTINGS_SHOW_COVER + feedId, true);
 	}
 
 	public static void setShowCover(Context context, String FeedId, boolean show) {

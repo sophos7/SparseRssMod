@@ -9,6 +9,8 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 
+import de.bernd.shandschuh.sparserss.util.PdfPageWindow;
+
 public class PdfPageRenderer implements Closeable {
 
 	private ParcelFileDescriptor parcelFileDescriptor;
@@ -31,17 +33,44 @@ public class PdfPageRenderer implements Closeable {
 		return pdfRenderer.getPageCount();
 	}
 
-	public Bitmap renderPage(int index, int targetWidth) {
+	/**
+	 * Returns {@code {width, height}} in PDF points. Opens and closes one page.
+	 */
+	public int[] getPageSize(int index) {
 		PdfRenderer.Page page = pdfRenderer.openPage(index);
 		try {
-			int width = Math.max(1, targetWidth);
-			int height = Math.max(1, (int) ((long) page.getHeight() * width / Math.max(1, page.getWidth())));
-			Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-			bitmap.eraseColor(Color.WHITE);
-			page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-			return bitmap;
+			return new int[] { page.getWidth(), page.getHeight() };
 		} finally {
 			page.close();
+		}
+	}
+
+	public Bitmap renderPage(int index, int targetWidth) {
+		PdfRenderer.Page page = pdfRenderer.openPage(index);
+		Bitmap bitmap = null;
+		try {
+			int width = Math.max(1, targetWidth);
+			int height = PdfPageWindow.pageHeight(page.getWidth(), page.getHeight(), width);
+			bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+			bitmap.eraseColor(Color.WHITE);
+			page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+			Bitmap rendered = bitmap;
+			bitmap = null;
+			return rendered;
+		} catch (RuntimeException e) {
+			recycleFailedBitmap(bitmap);
+			throw e;
+		} catch (Error e) {
+			recycleFailedBitmap(bitmap);
+			throw e;
+		} finally {
+			page.close();
+		}
+	}
+
+	private static void recycleFailedBitmap(Bitmap bitmap) {
+		if (bitmap != null && !bitmap.isRecycled()) {
+			bitmap.recycle();
 		}
 	}
 

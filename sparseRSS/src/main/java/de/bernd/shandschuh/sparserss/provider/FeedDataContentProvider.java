@@ -43,6 +43,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.text.TextUtils;
 import de.bernd.shandschuh.sparserss.Strings;
+import de.bernd.shandschuh.sparserss.Util;
 import de.bernd.shandschuh.sparserss.util.EntryDuplicates;
 import de.bernd.shandschuh.sparserss.util.EntryQueries;
 
@@ -369,6 +370,7 @@ public class FeedDataContentProvider extends ContentProvider {
 				table = TABLE_FEEDS;
 			
 				final String feedId = uri.getPathSegments().get(1);
+				Util.clearFeedPreferences(getContext(), feedId);
 				
 				new Thread() {
 					public void run() {

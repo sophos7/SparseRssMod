@@ -66,7 +66,11 @@ public final class SettingsBackup {
 			Strings.SETTINGS_PROXYWIFIONLY,
 			Strings.SETTINGS_PROXYHOST,
 			Strings.SETTINGS_PROXYPORT,
-			Strings.SETTINGS_PROXYTYPE));
+			Strings.SETTINGS_PROXYTYPE,
+			Util.PREFERENCE_SCROLL_PAGE,
+			Util.PREFERENCE_TEASER,
+			Util.PREFERENCE_TEST_LIST_PREFS,
+			Util.PREFERENCE_BROWSER_PACKAGE));
 
 	private SettingsBackup() {
 	}

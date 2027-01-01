@@ -35,6 +35,12 @@ Some feeds sit behind HTTPS and require HTTP Basic Authentication (for example a
 4. On refresh, the app sends `Authorization: Basic …` only to the **same HTTPS host** as the feed URL (not to other hosts after redirects, HTML feed discovery, or favicon fetches).
 
 
+Backup
+------
+
+OPML export includes each feed's Top Feed, Offline, exclude from automatic refresh, reader mode, Cover, and Show pictures settings. The settings JSON file stores global app settings. Feed credentials stay out of OPML and the settings JSON file.
+
+
 Per-feed refresh options
 --------------------------
 

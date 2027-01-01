@@ -1,5 +1,65 @@
 Changelog - Sparse RSS Mod
 ==========================
+2.67
+* Hidden pictures stay hidden after Readability fetches article HTML, and OPML import restores feeds that follow the global pictures setting
+
+2.66
+* Datadog RUM SDK was updated
+
+2.65
+* Unused AMP, Mobilize, Instapaper, and Google Weblight reader paths are removed; leftover stored modes open as Feed
+
+2.64
+* Article menus show Feed, Readability, and Readability Classic, and leftover reader modes migrate to Feed on open
+
+2.63
+* Feed settings spinner shows Feed, Readability, Readability Classic, and Browser
+
+2.62
+* Backup descriptions say OPML holds feed settings and JSON holds global settings
+
+2.61
+* Deleting a feed removes its Cover and reader-mode preferences
+
+2.60
+* Settings backup includes remaining global reader and list preferences
+
+2.59
+* OPML import restores Wi-Fi only off for existing feeds
+
+2.58
+* OPML import restores per-feed settings
+
+2.57
+* OPML export includes per-feed settings
+
+2.56
+* Deleting a feed removes its Show pictures preference
+
+2.55
+* Article pictures follow the article feed
+
+2.54
+* Feed settings Show pictures checkbox
+
+2.53
+* Per-feed Show pictures preference stored in SharedPreferences
+
+2.52
+* Deleting only the PDF file that failed the readability check
+
+2.51
+* Starting PDF measurement once and closing leftover renderers
+
+2.50
+* PDF cleanup on Back and keeping the cache after a render error
+
+2.49
+* PDF rendering skips pages that scrolled away and keeps a readable cache after a render error
+
+2.48
+* PDF pages render in the background
+
 2.47
 * Delete cached PDFs after process restart
 * Skip storing PDF responses as article full text

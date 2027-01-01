@@ -71,6 +71,7 @@ import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
 import de.bernd.shandschuh.sparserss.util.Diagnostics;
 import de.bernd.shandschuh.sparserss.util.HtmlUtils;
 import de.bernd.shandschuh.sparserss.util.PdfLinks;
+import de.bernd.shandschuh.sparserss.util.ReaderModes;
 import de.bernd.shandschuh.sparserss.widget.SparseRSSAppWidgetProvider;
 import de.jetwick.snacktory.HtmlFetcher;
 import de.jetwick.snacktory.JResult;
@@ -357,7 +358,7 @@ public class RssJobService extends JobService {
         fetcher2.setMaxTextLength(50000);
 
         boolean showCover = Util.showCover(this, ""+feedId);
-        int iAufrufart = Util.getViewerPrefs(this, ""+feedId);
+        int iAufrufart = ReaderModes.migrate(Util.getViewerPrefs(this, ""+feedId));
 
         while (cursor.isAfterLast() == false) {
             String id = cursor.getString(0);

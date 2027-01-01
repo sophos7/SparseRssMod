@@ -63,6 +63,7 @@ import de.bernd.shandschuh.sparserss.EntryPagerAdapter.DtoEntry;
 import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
 import de.bernd.shandschuh.sparserss.util.EntryClipboard;
+import de.bernd.shandschuh.sparserss.util.ReaderModes;
 import de.jetwick.snacktory.OutputFormatter;
 
 public class EntryActivity extends AppCompatActivity implements android.widget.SeekBar.OnSeekBarChangeListener {
@@ -71,11 +72,7 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
 
     public static final int AUFRUFART_FEED = 0;
     public static final int AUFRUFART_BROWSER = 1;
-    public static final int AUFRUFART_MOBILIZE = 2;
-    public static final int AUFRUFART_INSTAPAPER = 3;
     public static final int AUFRUFART_READABILITY = 4;
-    public static final int AUFRUFART_AMP = 5;
-    public static final int AUFRUFART_GOOGLEWEBLIGHT = 6;
     public static final int AUFRUFART_READABILITY4J = 7;
 
     public static final float NIGHT_ALPHA_FACTOR = 0.6f;
@@ -85,7 +82,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
 
     EntryPagerAdapter mEntryPagerAdapter;
 
-    boolean showPics;    // Prefs Bilder laden und anzeigen -> f?r Adapter
     boolean showCover;    // Prefs Cover laden und anzeigen
     boolean scrollPage;    // Prefs scrollPage
 
@@ -117,7 +113,8 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
             sFeedId = "0"; // Default f?r alle
         }
 
-        mAufrufart = Util.getViewerPrefs(mActivity, sFeedId);
+        mAufrufart = ReaderModes.migrate(Util.getViewerPrefs(mActivity, sFeedId));
+        Util.setViewerPrefs(mActivity, sFeedId, mAufrufart);
         int anzahlFeedeintraege = getIntent().getIntExtra(EntriesListActivity.EXTRA_ANZAHL, 1);
         int positionInListe = getIntent().getIntExtra(EntriesListActivity.EXTRA_POSITION, -1);  // !!
 
@@ -143,7 +140,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
             viewBottomBar.setAlpha(0.4f);  // etwas durchsichtig
         }
 
-        showPics = Util.showPics(this);
         showCover = Util.showCover(this, "" + feedId);
         scrollPage = Util.scrollPage(this);
 
@@ -331,6 +327,15 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
         super.onResume();
     }
 
+    @Override
+    protected void onDestroy() {
+        ViewPager viewPager = (ViewPager) findViewById(R.id.viewpager);
+        if (viewPager != null) {
+            viewPager.setAdapter(null);
+        }
+        super.onDestroy();
+    }
+
     public static String fixLink(String strLink) {
         if (strLink == null)
             return null;
@@ -356,12 +361,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
                 break;
             case AUFRUFART_READABILITY:
                 menu.findItem(R.id.menu_readability).setChecked(true);
-                break;
-            case AUFRUFART_GOOGLEWEBLIGHT:
-                menu.findItem(R.id.menu_googleweblight).setChecked(true);
-                break;
-            case AUFRUFART_AMP:
-                menu.findItem(R.id.menu_amp).setChecked(true);
                 break;
 
             default:
@@ -523,16 +522,10 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
             _id = null;
             onClickReload(null);
             // readUrl(); // TODO ???
-        } else if (selectedId == R.id.menu_mobilize) {
-            onClickLoadMobilize(null);
         } else if (selectedId == R.id.menu_readability) {
             onClickReadability(null);
         } else if (selectedId == R.id.menu_readability4j) {
             onClickReadability4J(null);
-        } else if (selectedId == R.id.menu_amp) {
-            onClickLoadAmp(null);
-        } else if (selectedId == R.id.menu_googleweblight) {
-            onClickLoadGoogleweblight(null);
         } else if (selectedId == R.id.menu_copytoclipboard) {
             DtoEntry dtoEntry = mEntryPagerAdapter.getAktuellenEntry();
             String url = EntryClipboard.urlToCopy(dtoEntry == null ? null : dtoEntry.link);
@@ -639,12 +632,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
             case AUFRUFART_READABILITY:
                 popup.getMenu().findItem(R.id.menu_readability).setChecked(true);
                 break;
-            case AUFRUFART_GOOGLEWEBLIGHT:
-                popup.getMenu().findItem(R.id.menu_googleweblight).setChecked(true);
-                break;
-            case AUFRUFART_AMP:
-                popup.getMenu().findItem(R.id.menu_amp).setChecked(true);
-                break;
 
             default:
                 popup.getMenu().findItem(R.id.menu_feed).setChecked(true);
@@ -690,20 +677,6 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
             }
         });
         popup.show();
-    }
-
-    public void onClickLoadAmp(View view) {
-        Util.setViewerPrefs(this, "" + feedId, AUFRUFART_AMP);
-        resetFulltextForCurrentEntry();
-        mAufrufart = AUFRUFART_AMP;
-        mEntryPagerAdapter.notifyDataSetChanged();
-    }
-
-    public void onClickLoadGoogleweblight(View view) {
-        Util.setViewerPrefs(this, "" + feedId, AUFRUFART_GOOGLEWEBLIGHT);
-        resetFulltextForCurrentEntry();
-        mAufrufart = AUFRUFART_GOOGLEWEBLIGHT;
-        mEntryPagerAdapter.notifyDataSetChanged();
     }
 
     public void onClickReload(View view) {
@@ -795,17 +768,14 @@ public class EntryActivity extends AppCompatActivity implements android.widget.S
         viewPager.setCurrentItem(aktuellePosition, true);
     }
 
-    private void onClickLoadMobilize(View view) {
-        Util.setViewerPrefs(this, "" + feedId, AUFRUFART_MOBILIZE);
-        mAufrufart = AUFRUFART_MOBILIZE;
-        mEntryPagerAdapter.notifyDataSetChanged();
-    }
-
     /**
      * ret false wenn !showPics !showCoder !linkGrafilk
      */
     public boolean shouldShowCover(DtoEntry dto) {
-        if (!showCover) {
+        if (dto == null || dto.feedId == null) {
+            return false;
+        }
+        if (!Util.showCover(this, dto.feedId)) {
             return false;
         }
         if (dto.linkGrafik != null && !"".equals(dto.linkGrafik)) {

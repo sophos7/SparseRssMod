@@ -14,6 +14,8 @@ import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.preference.PreferenceManager;
 
 import androidx.core.widget.NestedScrollView;
@@ -21,10 +23,12 @@ import androidx.viewpager.widget.PagerAdapter;
 
 import android.text.format.DateFormat;
 import android.util.Xml.Encoding;
+import android.view.Choreographer;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -41,15 +45,14 @@ import net.dankito.readability4j.extended.Readability4JExtended;
 
 import org.jsoup.Jsoup;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import de.bernd.shandschuh.sparserss.provider.FeedData;
@@ -57,10 +60,16 @@ import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
 import de.bernd.shandschuh.sparserss.util.BackgroundTask;
 import de.bernd.shandschuh.sparserss.util.Diagnostics;
 import de.bernd.shandschuh.sparserss.util.EntryQueries;
+import de.bernd.shandschuh.sparserss.util.FeedPictures;
 import de.bernd.shandschuh.sparserss.util.HtmlUtils;
 import de.bernd.shandschuh.sparserss.util.PdfCache;
+import de.bernd.shandschuh.sparserss.util.PdfCacheDecision;
+import de.bernd.shandschuh.sparserss.util.PdfCacheIdentity;
 import de.bernd.shandschuh.sparserss.util.PdfDownloader;
 import de.bernd.shandschuh.sparserss.util.PdfLinks;
+import de.bernd.shandschuh.sparserss.util.PdfPageWindow;
+import de.bernd.shandschuh.sparserss.util.PdfRenderGeneration;
+import de.bernd.shandschuh.sparserss.util.PdfWidthWait;
 import de.jetwick.snacktory.HtmlFetcher;
 import de.jetwick.snacktory.JResult;
 import okhttp3.OkHttpClient;
@@ -97,9 +106,10 @@ public class EntryPagerAdapter extends PagerAdapter {
 
     class DtoEntry {
         String id;
+        String feedId;
+        boolean showPics;
         String link;
         String linkGrafik;
-        String linkAmp;
         String titel;
         String text;
         boolean isRead;
@@ -115,6 +125,45 @@ public class EntryPagerAdapter extends PagerAdapter {
         View pdfPageLayout;
         AsyncPdfLoad pdfLoad;
         boolean pdfPageDestroyed;
+        int pdfGeneration;
+        PdfLazyState pdfLazy;
+        View.OnLayoutChangeListener pdfWidthWaitListener;
+        Runnable pdfWidthWaitStart;
+        Runnable pdfWidthWaitTimeout;
+        int pdfWidthWaitGeneration;
+        boolean pdfMeasureStarted;
+        boolean pdfWidthFallbackUsed;
+        int pdfFallbackMeasuredWidth;
+    }
+
+    private static final ExecutorService PDF_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final int PDF_WIDTH_WAIT_TIMEOUT_MS = 1000;
+
+    private static final class PdfLazyState {
+        final int generation;
+        final File file;
+        volatile int targetWidth;
+        int[] heights;
+        ImageView[] views;
+        Bitmap[] bitmaps;
+        boolean[] rendering;
+        LinearLayout pdfPages;
+        NestedScrollView scrollView;
+        View.OnLayoutChangeListener layoutListener;
+        PdfPageRenderer renderer;
+        volatile boolean closed;
+        volatile int firstVisible;
+        volatile int lastVisible;
+        boolean hasKnownVisibleRange;
+        boolean remeasuring;
+        int renderGeneration;
+
+        PdfLazyState(int generation, File file, int targetWidth) {
+            this.generation = generation;
+            this.file = file;
+            this.targetWidth = targetWidth;
+        }
     }
 
     public EntryPagerAdapter(EntryActivity context, int position, int anzahlFeedeintraege) {
@@ -324,6 +373,9 @@ public class EntryPagerAdapter extends PagerAdapter {
             DtoEntry dto = new DtoEntry();
             long _id = entryCursor.getLong(readIdPosition);
             dto.id = "" + _id;
+            int feedIdPosition = entryCursor.getColumnIndex(FeedData.EntryColumns.FEED_ID);
+            dto.feedId = entryCursor.getString(feedIdPosition);
+            dto.showPics = Util.showPics(mContext, dto.feedId);
             String link = entryCursor.getString(linkPosition);
             link = EntryActivity.fixLink(link);
             dto.link = link;
@@ -351,12 +403,7 @@ public class EntryPagerAdapter extends PagerAdapter {
                 }
             }
 
-            if (!mContext.showPics) {
-                // webview Block Images scheint nicht zu ziehen...
-                if (dto.text != null) {
-                    dto.text = dto.text.replaceAll(Strings.HTML_IMG_REGEX, Strings.EMPTY);
-                }
-            }
+            dto.text = FeedPictures.htmlForDisplay(dto.text, dto.showPics);
 
             if (entryCursor.isNull(readDatePosition)) {
                 dto.isRead = false;
@@ -458,12 +505,6 @@ public class EntryPagerAdapter extends PagerAdapter {
             new AsyncVeryNewReadability().execute(dtoEntry);
         } else if (mContext.getmAufrufart() == EntryActivity.AUFRUFART_READABILITY4J) {
             new AsyncReadability4J().execute(dtoEntry);
-        } else if (mContext.getmAufrufart() == EntryActivity.AUFRUFART_AMP) {
-            new AsyncAmpRead().execute(dtoEntry);
-        } else if (mContext.getmAufrufart() == EntryActivity.AUFRUFART_MOBILIZE) {
-            new AsyncMobilizeBody().execute(dtoEntry);
-        } else if (mContext.getmAufrufart() == EntryActivity.AUFRUFART_GOOGLEWEBLIGHT) {
-            new AsyncGoogleRead().execute(dtoEntry);
         } else {
             // Default: AUFRUFART_FEED
             reload(dtoEntry, layout);
@@ -484,7 +525,7 @@ public class EntryPagerAdapter extends PagerAdapter {
                 dtoEntry.viewWeb = (WebView) mContext.findViewById(R.id.web_view);
             }
             mContext.setZoomsScale(dtoEntry.viewWeb);
-            if (!mContext.showPics) {
+            if (!dtoEntry.showPics) {
                 dtoEntry.viewWeb.getSettings().setBlockNetworkImage(false);
             }
         }
@@ -558,42 +599,718 @@ public class EntryPagerAdapter extends PagerAdapter {
         if (dtoEntry.pdfLoad != null) {
             dtoEntry.pdfLoad.cancel();
         }
+        releasePdfPages(dtoEntry);
         dtoEntry.pdfPageDestroyed = false;
+        dtoEntry.pdfMeasureStarted = false;
+        dtoEntry.pdfWidthFallbackUsed = false;
+        dtoEntry.pdfGeneration++;
         AsyncPdfLoad load = new AsyncPdfLoad();
         dtoEntry.pdfLoad = load;
         load.execute(dtoEntry);
     }
 
-    private void renderPdfPages(DtoEntry dtoEntry, File pdfFile) throws IOException {
-        if (dtoEntry.pdfPages == null) {
-            throw new IOException("PDF page container is missing");
+    private int pdfTargetWidth(DtoEntry dtoEntry) {
+        int targetWidth = 0;
+        if (dtoEntry.pdfPages != null) {
+            targetWidth = dtoEntry.pdfPages.getWidth();
         }
-        dtoEntry.pdfPages.removeAllViews();
-        int targetWidth = dtoEntry.pdfPages.getWidth();
         if (targetWidth <= 0 && dtoEntry.pdfContainer != null) {
             targetWidth = dtoEntry.pdfContainer.getWidth();
         }
         if (targetWidth <= 0) {
             targetWidth = mContext.getResources().getDisplayMetrics().widthPixels;
         }
-        PdfPageRenderer renderer = new PdfPageRenderer(pdfFile);
+        return Math.max(1, targetWidth);
+    }
+
+    private void startLazyPdfPages(final DtoEntry dtoEntry, final File pdfFile) throws IOException {
+        if (dtoEntry.pdfPages == null) {
+            throw new IOException("PDF page container is missing");
+        }
+        final int generation = dtoEntry.pdfGeneration;
+        if (dtoEntry.pdfPages.getWidth() <= 0) {
+            waitForPdfPagesWidth(dtoEntry, generation, pdfFile);
+            return;
+        }
+        measurePdfPages(dtoEntry, generation, pdfFile);
+    }
+
+    private void waitForPdfPagesWidth(final DtoEntry dtoEntry, final int generation, final File pdfFile) {
+        clearPdfWidthWait(dtoEntry);
+        if (dtoEntry.pdfPages == null) {
+            failPdfLoad(dtoEntry, generation, pdfFile, new IOException("PDF page container is missing"));
+            return;
+        }
+        dtoEntry.pdfWidthWaitGeneration = generation;
+        dtoEntry.pdfWidthWaitListener = new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                    int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                tryStartPdfMeasureWhenWidthReady(dtoEntry, generation, pdfFile);
+            }
+        };
+        dtoEntry.pdfPages.addOnLayoutChangeListener(dtoEntry.pdfWidthWaitListener);
+        dtoEntry.pdfWidthWaitStart = new Runnable() {
+            @Override
+            public void run() {
+                tryStartPdfMeasureWhenWidthReady(dtoEntry, generation, pdfFile);
+            }
+        };
+        dtoEntry.pdfPages.post(dtoEntry.pdfWidthWaitStart);
+        dtoEntry.pdfWidthWaitTimeout = new Runnable() {
+            @Override
+            public void run() {
+                fallbackPdfMeasureWhenWidthWaitTimesOut(dtoEntry, generation, pdfFile);
+            }
+        };
+        dtoEntry.pdfPages.postDelayed(dtoEntry.pdfWidthWaitTimeout, PDF_WIDTH_WAIT_TIMEOUT_MS);
+    }
+
+    private void tryStartPdfMeasureWhenWidthReady(DtoEntry dtoEntry, int generation, File pdfFile) {
+        int pagesWidth = dtoEntry != null && dtoEntry.pdfPages != null ? dtoEntry.pdfPages.getWidth() : 0;
+        boolean waitActive = dtoEntry != null && dtoEntry.pdfWidthWaitListener != null;
+        boolean currentLoad = isCurrentPdfLoad(dtoEntry, generation);
+        if (dtoEntry != null && dtoEntry.pdfWidthFallbackUsed) {
+            remeasurePdfAfterFallbackIfWidthReady(dtoEntry, generation);
+            return;
+        }
+        if (!PdfWidthWait.shouldStartMeasure(waitActive, currentLoad, pagesWidth)) {
+            if (PdfWidthWait.shouldClearStaleWait(waitActive, currentLoad, generation,
+                    dtoEntry != null ? dtoEntry.pdfWidthWaitGeneration : -1)) {
+                clearPdfWidthWait(dtoEntry);
+            }
+            return;
+        }
+        clearPdfWidthWait(dtoEntry);
         try {
-            int pageCount = renderer.getPageCount();
-            if (pageCount <= 0) {
-                throw new IOException("PDF has no pages");
+            measurePdfPages(dtoEntry, generation, pdfFile);
+        } catch (Throwable t) {
+            failPdfLoad(dtoEntry, generation, pdfFile, t);
+        }
+    }
+
+    private void fallbackPdfMeasureWhenWidthWaitTimesOut(DtoEntry dtoEntry, int generation, File pdfFile) {
+        boolean waitActive = dtoEntry != null && dtoEntry.pdfWidthWaitListener != null;
+        boolean currentLoad = isCurrentPdfLoad(dtoEntry, generation);
+        if (!PdfWidthWait.shouldFallbackAfterTimeout(waitActive, currentLoad)) {
+            if (PdfWidthWait.shouldClearStaleWait(waitActive, currentLoad, generation,
+                    dtoEntry != null ? dtoEntry.pdfWidthWaitGeneration : -1)) {
+                clearPdfWidthWait(dtoEntry);
             }
-            for (int i = 0; i < pageCount; i++) {
-                Bitmap bitmap = renderer.renderPage(i, targetWidth);
+            return;
+        }
+        int pagesWidth = dtoEntry.pdfPages != null ? dtoEntry.pdfPages.getWidth() : 0;
+        if (pagesWidth > 0) {
+            clearPdfWidthWait(dtoEntry);
+            try {
+                measurePdfPages(dtoEntry, generation, pdfFile);
+            } catch (Throwable t) {
+                failPdfLoad(dtoEntry, generation, pdfFile, t);
+            }
+            return;
+        }
+        dtoEntry.pdfWidthFallbackUsed = true;
+        dtoEntry.pdfFallbackMeasuredWidth = pdfTargetWidth(dtoEntry);
+        if (dtoEntry.pdfWidthWaitTimeout != null && dtoEntry.pdfPages != null) {
+            dtoEntry.pdfPages.removeCallbacks(dtoEntry.pdfWidthWaitTimeout);
+        }
+        dtoEntry.pdfWidthWaitTimeout = null;
+        try {
+            measurePdfPages(dtoEntry, generation, pdfFile);
+        } catch (Throwable t) {
+            failPdfLoad(dtoEntry, generation, pdfFile, t);
+        }
+    }
+
+    private void remeasurePdfAfterFallbackIfWidthReady(DtoEntry dtoEntry, int generation) {
+        int pagesWidth = dtoEntry != null && dtoEntry.pdfPages != null ? dtoEntry.pdfPages.getWidth() : 0;
+        boolean currentLoad = isCurrentPdfLoad(dtoEntry, generation);
+        boolean waitActive = dtoEntry != null && dtoEntry.pdfWidthWaitListener != null;
+        if (PdfWidthWait.shouldClearStaleWait(waitActive, currentLoad, generation,
+                dtoEntry != null ? dtoEntry.pdfWidthWaitGeneration : -1)) {
+            clearPdfWidthWait(dtoEntry);
+            return;
+        }
+        if (!currentLoad || pagesWidth <= 0) {
+            return;
+        }
+        PdfLazyState state = dtoEntry.pdfLazy;
+        if (state == null || state.closed) {
+            return;
+        }
+        boolean remeasure = PdfWidthWait.shouldRemeasureWhenWidthReady(true, pagesWidth,
+                dtoEntry.pdfFallbackMeasuredWidth);
+        clearPdfWidthWait(dtoEntry);
+        if (remeasure) {
+            remeasurePdfPagesIfWidthChanged(dtoEntry, state);
+        }
+    }
+
+    private void clearPdfWidthWait(DtoEntry dtoEntry) {
+        if (dtoEntry == null) {
+            return;
+        }
+        if (dtoEntry.pdfPages != null) {
+            if (dtoEntry.pdfWidthWaitListener != null) {
+                dtoEntry.pdfPages.removeOnLayoutChangeListener(dtoEntry.pdfWidthWaitListener);
+            }
+            if (dtoEntry.pdfWidthWaitStart != null) {
+                dtoEntry.pdfPages.removeCallbacks(dtoEntry.pdfWidthWaitStart);
+            }
+            if (dtoEntry.pdfWidthWaitTimeout != null) {
+                dtoEntry.pdfPages.removeCallbacks(dtoEntry.pdfWidthWaitTimeout);
+            }
+        }
+        dtoEntry.pdfWidthWaitListener = null;
+        dtoEntry.pdfWidthWaitStart = null;
+        dtoEntry.pdfWidthWaitTimeout = null;
+        dtoEntry.pdfWidthFallbackUsed = false;
+    }
+
+    private void measurePdfPages(final DtoEntry dtoEntry, final int generation, final File pdfFile)
+            throws IOException {
+        if (dtoEntry.pdfPages == null) {
+            throw new IOException("PDF page container is missing");
+        }
+        boolean placeholdersReady = dtoEntry.pdfLazy != null && !dtoEntry.pdfLazy.closed;
+        if (!PdfWidthWait.shouldBeginMeasure(dtoEntry.pdfMeasureStarted, placeholdersReady)) {
+            return;
+        }
+        dtoEntry.pdfMeasureStarted = true;
+        dtoEntry.pdfPages.removeAllViews();
+        final int targetWidth = pdfTargetWidth(dtoEntry);
+        PDF_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                PdfPageRenderer renderer = null;
+                try {
+                    renderer = new PdfPageRenderer(pdfFile);
+                    int pageCount = renderer.getPageCount();
+                    if (pageCount <= 0) {
+                        throw new IOException("PDF has no pages");
+                    }
+                    final int[] heights = new int[pageCount];
+                    for (int i = 0; i < pageCount; i++) {
+                        int[] size = renderer.getPageSize(i);
+                        heights[i] = PdfPageWindow.pageHeight(size[0], size[1], targetWidth);
+                    }
+                    renderer.close();
+                    renderer = null;
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showPdfPlaceholders(dtoEntry, generation, pdfFile, targetWidth, heights);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    if (renderer != null) {
+                        renderer.close();
+                    }
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            failPdfLoad(dtoEntry, generation, pdfFile, t);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private boolean isCurrentPdfLoad(DtoEntry dtoEntry, int generation) {
+        return isPdfPageActive(dtoEntry) && dtoEntry.pdfGeneration == generation
+                && (dtoEntry.pdfLoad == null || !dtoEntry.pdfLoad.isCancelled());
+    }
+
+    private void showPdfPlaceholders(final DtoEntry dtoEntry, int generation, File pdfFile,
+            int targetWidth, int[] heights) {
+        if (!isCurrentPdfLoad(dtoEntry, generation)) {
+            return;
+        }
+        try {
+            if (dtoEntry.pdfPages == null) {
+                throw new IOException("PDF page container is missing");
+            }
+            if (dtoEntry.pdfLazy != null && !dtoEntry.pdfLazy.closed
+                    && dtoEntry.pdfLazy.generation == generation) {
+                return;
+            }
+            if (dtoEntry.pdfLazy != null) {
+                releasePdfPages(dtoEntry);
+            }
+            dtoEntry.pdfPages.removeAllViews();
+            PdfLazyState state = new PdfLazyState(generation, pdfFile, targetWidth);
+            state.heights = heights;
+            state.views = new ImageView[heights.length];
+            state.bitmaps = new Bitmap[heights.length];
+            state.rendering = new boolean[heights.length];
+            for (int i = 0; i < heights.length; i++) {
                 ImageView pageView = new ImageView(mContext);
-                pageView.setAdjustViewBounds(true);
+                pageView.setScaleType(ImageView.ScaleType.FIT_XY);
+                pageView.setBackgroundColor(Color.WHITE);
                 pageView.setLayoutParams(new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
-                pageView.setImageBitmap(bitmap);
+                        LinearLayout.LayoutParams.MATCH_PARENT, heights[i]));
                 dtoEntry.pdfPages.addView(pageView);
+                state.views[i] = pageView;
             }
-        } finally {
-            renderer.close();
+            dtoEntry.pdfLazy = state;
+            state.pdfPages = dtoEntry.pdfPages;
+            state.scrollView = findParentNestedScrollView(dtoEntry.pdfPages);
+            if (state.scrollView != null) {
+                state.scrollView.setOnScrollChangeListener(new NestedScrollView.OnScrollChangeListener() {
+                    @Override
+                    public void onScrollChange(NestedScrollView v, int scrollX, int scrollY,
+                            int oldScrollX, int oldScrollY) {
+                        updatePdfPageWindow(dtoEntry);
+                    }
+                });
+            }
+            state.layoutListener = new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    updatePdfPageWindow(dtoEntry);
+                }
+            };
+            dtoEntry.pdfPages.addOnLayoutChangeListener(state.layoutListener);
+            if (dtoEntry.pdfError != null) {
+                dtoEntry.pdfError.setVisibility(View.GONE);
+            }
+            if (dtoEntry.pdfOpenBrowser != null) {
+                dtoEntry.pdfOpenBrowser.setVisibility(View.GONE);
+            }
+            if (dtoEntry.progressBar != null) {
+                dtoEntry.progressBar.setVisibility(View.INVISIBLE);
+            }
+            dtoEntry.pdfPages.post(new Runnable() {
+                @Override
+                public void run() {
+                    updatePdfPageWindow(dtoEntry);
+                    if (dtoEntry.pdfWidthFallbackUsed) {
+                        remeasurePdfAfterFallbackIfWidthReady(dtoEntry, generation);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            failPdfLoad(dtoEntry, generation, pdfFile, t);
+        }
+    }
+
+    private NestedScrollView findParentNestedScrollView(View view) {
+        View current = view;
+        while (current != null) {
+            if (current instanceof NestedScrollView) {
+                return (NestedScrollView) current;
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return null;
+    }
+
+    private void updatePdfPageWindow(DtoEntry dtoEntry) {
+        PdfLazyState state = dtoEntry == null ? null : dtoEntry.pdfLazy;
+        if (state == null || state.closed || !isCurrentPdfLoad(dtoEntry, state.generation)
+                || state.views == null) {
+            return;
+        }
+        remeasurePdfPagesIfWidthChanged(dtoEntry, state);
+        if (state.remeasuring) {
+            return;
+        }
+        int[] visible = visiblePdfPageRange(state);
+        if (visible == null) {
+            return;
+        }
+        int firstVisible = visible[0];
+        int lastVisible = visible[1];
+        state.firstVisible = firstVisible;
+        state.lastVisible = lastVisible;
+        int pageCount = state.views.length;
+        for (int i = 0; i < pageCount; i++) {
+            if (PdfPageWindow.shouldKeep(i, firstVisible, lastVisible)) {
+                if (state.bitmaps[i] == null && !state.rendering[i]) {
+                    renderPdfPage(dtoEntry, state, i);
+                }
+            } else {
+                recyclePdfPage(state, i);
+            }
+        }
+    }
+
+    private int[] visiblePdfPageRange(PdfLazyState state) {
+        NestedScrollView scrollView = state.scrollView;
+        if (scrollView != null && scrollView.getHeight() > 0 && state.heights != null
+                && state.heights.length > 0) {
+            int pagesTop = pdfPagesTopInScrollContent(state);
+            if (pagesTop >= 0) {
+                int visibleTop = scrollView.getScrollY();
+                int visibleBottom = visibleTop + scrollView.getHeight();
+                int firstVisible = -1;
+                int lastVisible = -1;
+                int y = pagesTop;
+                for (int i = 0; i < state.heights.length; i++) {
+                    int height = Math.max(1, state.heights[i]);
+                    if (state.views != null && i < state.views.length && state.views[i] != null
+                            && state.views[i].getHeight() > 0) {
+                        height = state.views[i].getHeight();
+                    }
+                    int top = y;
+                    int bottom = y + height;
+                    if (bottom > visibleTop && top < visibleBottom) {
+                        if (firstVisible < 0) {
+                            firstVisible = i;
+                        }
+                        lastVisible = i;
+                    }
+                    y = bottom;
+                }
+                if (firstVisible >= 0) {
+                    state.firstVisible = firstVisible;
+                    state.lastVisible = lastVisible;
+                    state.hasKnownVisibleRange = true;
+                    return new int[] { firstVisible, lastVisible };
+                }
+            }
+        }
+        if (state.hasKnownVisibleRange) {
+            return new int[] { state.firstVisible, state.lastVisible };
+        }
+        return null;
+    }
+
+    private int pdfPagesTopInScrollContent(PdfLazyState state) {
+        View view = state.pdfPages;
+        NestedScrollView scrollView = state.scrollView;
+        if (view == null || scrollView == null) {
+            return -1;
+        }
+        int top = 0;
+        View current = view;
+        while (current != null && current != scrollView) {
+            top += current.getTop();
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return current == scrollView ? top : -1;
+    }
+
+    private void remeasurePdfPagesIfWidthChanged(final DtoEntry dtoEntry, final PdfLazyState state) {
+        if (state.remeasuring || dtoEntry.pdfPages == null || state.heights == null) {
+            return;
+        }
+        final int laidOutWidth = dtoEntry.pdfPages.getWidth();
+        if (laidOutWidth <= 0 || laidOutWidth == state.targetWidth) {
+            return;
+        }
+        state.remeasuring = true;
+        final int generation = state.generation;
+        final File pdfFile = state.file;
+        PDF_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (state.closed) {
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            state.remeasuring = false;
+                        }
+                    });
+                    return;
+                }
+                try {
+                    if (state.renderer == null) {
+                        state.renderer = new PdfPageRenderer(pdfFile);
+                    }
+                    int pageCount = state.renderer.getPageCount();
+                    final int[] heights = new int[pageCount];
+                    for (int i = 0; i < pageCount; i++) {
+                        int[] size = state.renderer.getPageSize(i);
+                        heights[i] = PdfPageWindow.pageHeight(size[0], size[1], laidOutWidth);
+                    }
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyRemeasuredPdfHeights(dtoEntry, state, generation, laidOutWidth, heights);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            state.remeasuring = false;
+                            failPdfLoad(dtoEntry, generation, pdfFile, t);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void applyRemeasuredPdfHeights(DtoEntry dtoEntry, PdfLazyState state, int generation,
+            int laidOutWidth, int[] heights) {
+        state.remeasuring = false;
+        if (state.closed || !isCurrentPdfLoad(dtoEntry, generation) || state.views == null
+                || heights == null || heights.length != state.views.length) {
+            return;
+        }
+        state.targetWidth = laidOutWidth;
+        state.heights = heights;
+        state.renderGeneration++;
+        if (state.rendering != null) {
+            for (int i = 0; i < state.rendering.length; i++) {
+                state.rendering[i] = false;
+            }
+        }
+        for (int i = 0; i < state.views.length; i++) {
+            recyclePdfPage(state, i);
+            if (state.views[i] != null) {
+                state.views[i].setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, heights[i]));
+            }
+        }
+        updatePdfPageWindow(dtoEntry);
+    }
+
+    private void renderPdfPage(final DtoEntry dtoEntry, final PdfLazyState state, final int pageIndex) {
+        state.rendering[pageIndex] = true;
+        final int renderGeneration = state.renderGeneration;
+        PDF_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (state.closed) {
+                    clearPdfPageRendering(dtoEntry, state, pageIndex, renderGeneration, false);
+                    return;
+                }
+                if (!PdfPageWindow.shouldKeep(pageIndex, state.firstVisible, state.lastVisible)) {
+                    clearPdfPageRendering(dtoEntry, state, pageIndex, renderGeneration, true);
+                    return;
+                }
+                Bitmap bitmap = null;
+                try {
+                    if (state.renderer == null) {
+                        state.renderer = new PdfPageRenderer(state.file);
+                    }
+                    bitmap = state.renderer.renderPage(pageIndex, state.targetWidth);
+                    final Bitmap rendered = bitmap;
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyRenderedPdfPage(dtoEntry, state, pageIndex, renderGeneration, rendered);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    if (bitmap != null && !bitmap.isRecycled()) {
+                        bitmap.recycle();
+                    }
+                    MAIN_HANDLER.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!PdfRenderGeneration.shouldClearRendering(renderGeneration,
+                                    state.renderGeneration)) {
+                                return;
+                            }
+                            failPdfLoad(dtoEntry, state.generation, state.file, t);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void clearPdfPageRendering(final DtoEntry dtoEntry, final PdfLazyState state,
+            final int pageIndex, final int renderGeneration, final boolean updateWindow) {
+        MAIN_HANDLER.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!PdfRenderGeneration.shouldClearRendering(renderGeneration, state.renderGeneration)) {
+                    return;
+                }
+                if (state.rendering != null && pageIndex >= 0 && pageIndex < state.rendering.length) {
+                    state.rendering[pageIndex] = false;
+                }
+                if (updateWindow) {
+                    updatePdfPageWindow(dtoEntry);
+                }
+            }
+        });
+    }
+
+    private void applyRenderedPdfPage(DtoEntry dtoEntry, PdfLazyState state, int pageIndex,
+            int renderGeneration, Bitmap bitmap) {
+        if (!PdfRenderGeneration.shouldClearRendering(renderGeneration, state.renderGeneration)) {
+            recycleBitmapNextFrame(bitmap);
+            return;
+        }
+        if (state.rendering != null && pageIndex >= 0 && pageIndex < state.rendering.length) {
+            state.rendering[pageIndex] = false;
+        }
+        if (bitmap == null) {
+            return;
+        }
+        if (!PdfRenderGeneration.shouldApply(renderGeneration, state.renderGeneration, state.closed,
+                isCurrentPdfLoad(dtoEntry, state.generation)) || state.views == null
+                || pageIndex < 0 || pageIndex >= state.views.length) {
+            recycleBitmapNextFrame(bitmap);
+            return;
+        }
+        int[] visible = visiblePdfPageRange(state);
+        if (visible != null && !PdfPageWindow.shouldKeep(pageIndex, visible[0], visible[1])) {
+            recycleBitmapNextFrame(bitmap);
+            updatePdfPageWindow(dtoEntry);
+            return;
+        }
+        try {
+            recyclePdfPage(state, pageIndex);
+            state.views[pageIndex].setImageBitmap(bitmap);
+            state.bitmaps[pageIndex] = bitmap;
+        } catch (Throwable t) {
+            recycleBitmapNextFrame(bitmap);
+            failPdfLoad(dtoEntry, state.generation, state.file, t);
+        }
+    }
+
+    private void recyclePdfPage(PdfLazyState state, int pageIndex) {
+        if (state.views != null && pageIndex >= 0 && pageIndex < state.views.length
+                && state.views[pageIndex] != null) {
+            state.views[pageIndex].setImageDrawable(null);
+        }
+        recyclePdfPageBitmap(state, pageIndex);
+    }
+
+    private void recyclePdfPageBitmap(PdfLazyState state, int pageIndex) {
+        if (state.bitmaps == null || pageIndex < 0 || pageIndex >= state.bitmaps.length) {
+            return;
+        }
+        Bitmap bitmap = state.bitmaps[pageIndex];
+        state.bitmaps[pageIndex] = null;
+        recycleBitmapNextFrame(bitmap);
+    }
+
+    private void recycleBitmapNextFrame(final Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) {
+            return;
+        }
+        Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                if (!bitmap.isRecycled()) {
+                    bitmap.recycle();
+                }
+            }
+        });
+    }
+
+    private void closePdfRenderer(final PdfLazyState state) {
+        if (state == null) {
+            return;
+        }
+        PDF_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (state.renderer != null) {
+                    state.renderer.close();
+                    state.renderer = null;
+                }
+            }
+        });
+    }
+
+    private void releasePdfPages(DtoEntry dtoEntry) {
+        if (dtoEntry == null) {
+            return;
+        }
+        clearPdfWidthWait(dtoEntry);
+        PdfLazyState state = dtoEntry.pdfLazy;
+        dtoEntry.pdfLazy = null;
+        if (state != null) {
+            state.closed = true;
+            if (state.scrollView != null) {
+                state.scrollView.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
+            }
+            if (state.layoutListener != null && dtoEntry.pdfPages != null) {
+                dtoEntry.pdfPages.removeOnLayoutChangeListener(state.layoutListener);
+            }
+            if (state.views != null) {
+                for (int i = 0; i < state.views.length; i++) {
+                    recyclePdfPage(state, i);
+                }
+            }
+            closePdfRenderer(state);
+        }
+        if (dtoEntry.pdfPages != null) {
+            dtoEntry.pdfPages.removeAllViews();
+        }
+    }
+
+    private void failPdfLoad(DtoEntry dtoEntry, int generation, File pdfFile, Throwable error) {
+        if (error != null) {
+            error.printStackTrace();
+        }
+        decidePdfCacheThenShowError(dtoEntry, generation, pdfFile, error);
+    }
+
+    private void decidePdfCacheThenShowError(final DtoEntry dtoEntry, final int generation,
+            final File pdfFile, final Throwable error) {
+        closeLazyPdfRendererBeforeCheck(dtoEntry, generation);
+        if (PdfCacheDecision.shouldShowErrorUi(isCurrentPdfLoad(dtoEntry, generation))) {
+            finishPdfLoadError(dtoEntry);
+        }
+        if (pdfFile == null || dtoEntry == null) {
+            return;
+        }
+        if (PdfCacheDecision.isOutOfMemory(error)) {
+            return;
+        }
+        PDF_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                final boolean fileExists = pdfFile.isFile();
+                final long lastModified = fileExists ? pdfFile.lastModified() : 0L;
+                final long length = fileExists ? pdfFile.length() : 0L;
+                int pageCount = -1;
+                Throwable checkError = null;
+                PdfPageRenderer renderer = null;
+                if (fileExists) {
+                    try {
+                        renderer = new PdfPageRenderer(pdfFile);
+                        pageCount = renderer.getPageCount();
+                    } catch (Throwable t) {
+                        checkError = t;
+                    } finally {
+                        if (renderer != null) {
+                            renderer.close();
+                        }
+                    }
+                }
+                final boolean delete = PdfCacheDecision.shouldDeleteAfterFailure(
+                        error, fileExists, pageCount, checkError);
+                MAIN_HANDLER.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (PdfCacheDecision.shouldDeleteCachedPdf(delete)) {
+                            deleteBadCachedPdfIfSameFile(dtoEntry, generation, fileExists,
+                                    lastModified, length);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void closeLazyPdfRendererBeforeCheck(DtoEntry dtoEntry, int generation) {
+        PdfLazyState state = dtoEntry == null ? null : dtoEntry.pdfLazy;
+        if (state == null || state.generation != generation) {
+            return;
+        }
+        state.closed = true;
+        closePdfRenderer(state);
+    }
+
+    private void finishPdfLoadError(DtoEntry dtoEntry) {
+        showPdfError(dtoEntry);
+        if (dtoEntry.progressBar != null) {
+            dtoEntry.progressBar.setVisibility(View.INVISIBLE);
         }
     }
 
@@ -605,9 +1322,7 @@ public class EntryPagerAdapter extends PagerAdapter {
         if (!isPdfPageActive(dtoEntry)) {
             return;
         }
-        if (dtoEntry.pdfPages != null) {
-            dtoEntry.pdfPages.removeAllViews();
-        }
+        releasePdfPages(dtoEntry);
         if (dtoEntry.pdfError != null) {
             dtoEntry.pdfError.setText(R.string.pdf_error);
             dtoEntry.pdfError.setVisibility(View.VISIBLE);
@@ -624,9 +1339,22 @@ public class EntryPagerAdapter extends PagerAdapter {
         }
     }
 
-    private void deleteBadCachedPdf(String entryId) {
-        File pdfFile = PdfCache.fileForEntry(mContext, entryId);
-        if (pdfFile != null && pdfFile.exists()) {
+    private void deleteBadCachedPdfIfSameFile(DtoEntry dtoEntry, int generation,
+            boolean checkedFileExists, long checkedLastModified, long checkedLength) {
+        if (dtoEntry == null) {
+            return;
+        }
+        boolean newerLoad = PdfCacheIdentity.isNewerLoadInProgress(isPdfPageActive(dtoEntry),
+                generation, dtoEntry.pdfGeneration);
+        File pdfFile = PdfCache.fileForEntry(mContext, dtoEntry.id);
+        boolean currentExists = pdfFile != null && pdfFile.isFile();
+        long currentLastModified = currentExists ? pdfFile.lastModified() : 0L;
+        long currentLength = currentExists ? pdfFile.length() : 0L;
+        boolean identityMatches = PdfCacheIdentity.matchesCheckedFile(checkedFileExists,
+                checkedLastModified, checkedLength, currentExists, currentLastModified,
+                currentLength);
+        if (PdfCacheIdentity.shouldDeleteCheckedFile(true, newerLoad, identityMatches)
+                && pdfFile != null) {
             pdfFile.delete();
         }
     }
@@ -656,25 +1384,21 @@ public class EntryPagerAdapter extends PagerAdapter {
                 if (result == null) {
                     throw error != null ? error : new IOException("PDF download failed");
                 }
-                renderPdfPages(dto, result);
-                if (dto.pdfError != null) {
-                    dto.pdfError.setVisibility(View.GONE);
-                }
-                if (dto.pdfOpenBrowser != null) {
-                    dto.pdfOpenBrowser.setVisibility(View.GONE);
-                }
+                startLazyPdfPages(dto, result);
+                return;
             } catch (Exception e) {
                 e.printStackTrace();
                 if (isCancelled() || !isPdfPageActive(dto) || dto.pdfLoad != this) {
                     return;
                 }
-                if (result != null) {
-                    deleteBadCachedPdf(dto.id);
+                decidePdfCacheThenShowError(dto, dto.pdfGeneration, result, e);
+                return;
+            } catch (OutOfMemoryError e) {
+                e.printStackTrace();
+                if (isCancelled() || !isPdfPageActive(dto) || dto.pdfLoad != this) {
+                    return;
                 }
-                showPdfError(dto);
-            }
-            if (dto.progressBar != null) {
-                dto.progressBar.setVisibility(View.INVISIBLE);
+                finishPdfLoadError(dto);
             }
         }
     }
@@ -757,7 +1481,7 @@ public class EntryPagerAdapter extends PagerAdapter {
 
             if (dto.text != null) {
 
-                dto.text = dto.titel + dto.text + "<br><br></body>";
+                dto.text = FeedPictures.htmlForDisplay(dto.titel + dto.text + "<br><br></body>", dto.showPics);
 
                 String baseUrl = EntryActivity.getBaseUrl(dto.link);
                 dto.viewWeb.loadDataWithBaseURL(baseUrl, dto.text, "text/html", Encoding.UTF_8.toString(), null);
@@ -859,7 +1583,7 @@ public class EntryPagerAdapter extends PagerAdapter {
         protected void onPostExecute(Void result) {
             checkViews(dto, null);
 
-            dto.text = mContext.getCSS(mContext) + "<body>" + "<b>" + dto.titel + "</b>" + dto.text + "<br><br></body>";
+            dto.text = FeedPictures.htmlForDisplay(mContext.getCSS(mContext) + "<body>" + "<b>" + dto.titel + "</b>" + dto.text + "<br><br></body>", dto.showPics);
 
             dto.viewWeb.loadDataWithBaseURL(dto.link, dto.text, "text/html", Encoding.UTF_8.toString(), null);
 
@@ -880,78 +1604,6 @@ public class EntryPagerAdapter extends PagerAdapter {
         }
     }
 
-    public class AsyncAmpRead extends BackgroundTask<DtoEntry, Void> {
-
-        DtoEntry dto;
-
-        @Override
-        protected Void doInBackground(DtoEntry entry) {
-
-            try {
-                dto = entry;
-
-                String bahtml = "";
-                HttpURLConnection connection = null;
-                URL url = new URL(dto.link);
-                connection = (HttpURLConnection) url.openConnection();
-
-                BufferedReader bufferedReader = new BufferedReader(
-                        new InputStreamReader(connection.getInputStream(), "UTF8"));
-
-                // baseUrl wechselt ab con.getInputStream (open?)
-                String baseUrl = connection.getURL().getProtocol() + "://" + connection.getURL().getHost();
-
-                String line = bufferedReader.readLine();
-                while (line != null) {
-                    line = bufferedReader.readLine();
-                    bahtml += line;
-                }
-                bufferedReader.close();
-
-                int posAmphtml = bahtml.indexOf("\"amphtml\"");
-                if (posAmphtml < 0) {
-                    // kein AMP -> Default == reload/Feed
-                    return null;
-                }
-                int posHref = bahtml.indexOf("href=\"", posAmphtml);
-                posHref = posHref + 6;
-                int posEnd = bahtml.indexOf("\"", posHref);
-                String ampLink = bahtml.substring(posHref, posEnd);
-                if (ampLink.startsWith("/")) {
-                    dto.linkAmp = baseUrl + ampLink;
-                } else {
-                    dto.linkAmp = ampLink;
-                }
-
-                if (dto.linkAmp != null) {
-
-                    dto.link = dto.linkAmp;
-
-                    fetchHtmlSeite(dto);
-
-                    dto.linkAmp = null; // reload() erzwingen
-                }
-
-            } catch (Exception e) {
-
-                e.printStackTrace();
-            }
-            return null;
-        }
-
-        @Override
-        protected void onPostExecute(Void result) {
-
-            if (dto.linkAmp != null) {
-                checkViews(dto, null);
-                dto.viewWeb.loadUrl(dto.linkAmp);
-            } else {
-                reload(dto, null);
-            }
-            dto.progressBar.setVisibility(View.INVISIBLE);
-        }
-    }
-
     public DtoEntry getAktuellenEntry() {
         if (mDtoEntry != null) {
             return mDtoEntry;
@@ -966,7 +1618,7 @@ public class EntryPagerAdapter extends PagerAdapter {
         // reload wird von allen, ausser Readability genutzt!
         // d.g. kein Immage !!! -> alles raus !!
 
-        dto.text = dto.titel + dto.text + "<br><br></body>";
+        dto.text = FeedPictures.htmlForDisplay(dto.titel + dto.text + "<br><br></body>", dto.showPics);
 
 
         checkViews(dto, null);
@@ -1062,105 +1714,6 @@ public class EntryPagerAdapter extends PagerAdapter {
         }
     }
 
-    public class AsyncMobilizeBody extends BackgroundTask<DtoEntry, Void> {
-
-        DtoEntry dto;
-
-        @Override
-        protected Void doInBackground(DtoEntry entry) {
-
-            try {
-                dto = entry;
-
-                String bahtml = "";
-                HttpURLConnection connection = null;
-                URL url = new URL(dto.link);
-                connection = (HttpURLConnection) url.openConnection();
-
-                BufferedReader bufferedReader = new BufferedReader(
-                        new InputStreamReader(connection.getInputStream(), "UTF8"));
-
-                // baseUrl wechselt ab con.getInputStream (open?)
-                String baseUrl = connection.getURL().getProtocol() + "://" + connection.getURL().getHost();
-
-                String line = bufferedReader.readLine();
-                while (line != null) {
-                    line = bufferedReader.readLine();
-                    bahtml += line;
-                }
-                bufferedReader.close();
-
-                int posBody = bahtml.indexOf("<body>");
-                if (posBody < 0) {
-                    // -> Default == reload/Feed
-                    return null;
-                }
-                bahtml = bahtml.substring(posBody + 6);
-
-                // todo strip body: images, youtube,...?!
-
-                StringBuilder stringBuilder = new StringBuilder("");
-                stringBuilder.append(EntryActivity.getCSS(mContext)); // immer
-                stringBuilder.append(dto.titel);
-                stringBuilder.append(bahtml);
-
-                dto.text = stringBuilder.toString();
-
-            } catch (Exception e) {
-
-                e.printStackTrace();
-            }
-            return null;
-        }
-
-        @Override
-        protected void onPostExecute(Void result) {
-
-            // checkViews(dto, null);
-
-            reload(dto, null);
-
-            dto.progressBar.setVisibility(View.INVISIBLE);
-        }
-    }
-
-    static final String googleweblight = "https://googleweblight.com/?lite_url=";
-
-    public class AsyncGoogleRead extends BackgroundTask<DtoEntry, Void> {
-
-        DtoEntry dto;
-
-        @Override
-        protected Void doInBackground(DtoEntry entry) {
-
-            try {
-                dto = entry;
-
-                // dto.linkAmp=googleweblight+dto.link; // ansicht unver?ndert
-                dto.link = googleweblight + dto.link;
-
-                fetchHtmlSeite(dto);
-
-            } catch (Exception e) {
-
-                e.printStackTrace();
-            }
-            return null;
-        }
-
-        @Override
-        protected void onPostExecute(Void result) {
-
-            if (dto.linkAmp != null) {
-                checkViews(dto, null);
-                dto.viewWeb.loadUrl(dto.linkAmp);
-            } else {
-                reload(dto, null);
-            }
-            dto.progressBar.setVisibility(View.INVISIBLE);
-        }
-    }
-
     private Drawable getDrawableForEntry(DtoEntry dto) {
         Drawable ret = null;
         int feedId = Util.getFeedIdZuEntryId(mContext, dto.id);
@@ -1221,10 +1774,15 @@ public class EntryPagerAdapter extends PagerAdapter {
         if (tag instanceof DtoEntry) {
             DtoEntry dto = (DtoEntry) tag;
             dto.pdfPageDestroyed = true;
+            dto.pdfGeneration++;
+            dto.pdfMeasureStarted = false;
+            dto.pdfWidthFallbackUsed = false;
             if (dto.pdfLoad != null) {
                 dto.pdfLoad.cancel();
                 dto.pdfLoad = null;
             }
+            clearPdfWidthWait(dto);
+            releasePdfPages(dto);
         }
         collection.removeView(page);
     }
