@@ -80,6 +80,7 @@ public class HtmlFetcher {
     private Proxy proxy = null;
     private AtomicInteger cacheCounter = new AtomicInteger(0);
     private int maxTextLength = -1;
+    private String lastContentType;
     private ArticleTextExtractor extractor = new ArticleTextExtractor();
     private Set<String> furtherResolveNecessary = new LinkedHashSet<String>() {
         {
@@ -199,6 +200,10 @@ public class HtmlFetcher {
         return charset;
     }
 
+    public String getLastContentType() {
+        return lastContentType;
+    }
+
     public void setProxy(Proxy proxy) {
         this.proxy = proxy;
     }
@@ -212,6 +217,7 @@ public class HtmlFetcher {
     }
 
     public JResult fetchAndExtract(String url, int timeout, boolean resolve) throws Exception {
+        lastContentType = null;
         String originalUrl = url;
         url = SHelper.removeHashbang(url);
         String gUrl = SHelper.getUrlFromUglyGoogleRedirect(url);
@@ -313,6 +319,7 @@ public class HtmlFetcher {
             throws MalformedURLException, IOException {
         HttpURLConnection hConn = createUrlConnection(urlAsString, timeout, includeSomeGooseOptions);
         hConn.setInstanceFollowRedirects(true);
+        lastContentType = hConn.getContentType();
         String encoding = hConn.getContentEncoding();        
         InputStream is;
         if (encoding != null && encoding.equalsIgnoreCase("gzip")) {
@@ -323,7 +330,7 @@ public class HtmlFetcher {
             is = hConn.getInputStream();
         }
 
-        String enc = Converter.extractEncoding(hConn.getContentType());
+        String enc = Converter.extractEncoding(lastContentType);
         String res = createConverter(urlAsString).streamToString(is, enc);
 //            System.out.println(res.length() + " FetchAsString:" + urlAsString);
         return res;

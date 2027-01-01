@@ -449,8 +449,8 @@ public class ParentActivity extends AppCompatActivity {
                     String selection = Strings.READDATE_GREATERZERO + Strings.DB_AND + " (" + Strings.DB_EXCUDEFAVORITE
                             + ")";
 
-                    getContentResolver().delete(uri, selection, null);
                     FeedData.deletePicturesOfFeed(ParentActivity.this, uri, selection);
+                    getContentResolver().delete(uri, selection, null);
                     runOnUiThread(new Runnable() {
                         public void run() {
                             mAdapter.reload();
@@ -468,6 +468,7 @@ public class ParentActivity extends AppCompatActivity {
                 public void onClick(DialogInterface dialog, int which) {
                     new Thread() {
                         public void run() {
+                            FeedData.deletePicturesOfFeed(ParentActivity.this, uri, Strings.DB_EXCUDEFAVORITE);
                             getContentResolver().delete(uri, Strings.DB_EXCUDEFAVORITE, null);
                             runOnUiThread(new Runnable() {
                                 public void run() {
@@ -496,7 +497,7 @@ public class ParentActivity extends AppCompatActivity {
             long id = ((AdapterView.AdapterContextMenuInfo) item.getMenuInfo()).id;
 
             getContentResolver().delete(ContentUris.withAppendedId(uri, id), null, null);
-            FeedData.deletePicturesOfEntry(Long.toString(id));
+            FeedData.deletePicturesOfEntry(this, Long.toString(id));
             mAdapter.reload(); // we have no other choice
         } else if (selectedId == CONTEXTMENU_COPYURL) {
             String url = ((AdapterView.AdapterContextMenuInfo) item.getMenuInfo()).targetView.getTag().toString();

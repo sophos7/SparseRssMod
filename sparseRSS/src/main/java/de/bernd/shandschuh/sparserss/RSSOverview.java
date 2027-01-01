@@ -587,11 +587,20 @@ public class RSSOverview<onRequestPermissionsResult> extends AppCompatActivity {
         } else if (selectedId == R.id.menu_export) {
             exportOpmlLauncher.launch("sparse_rss_" + System.currentTimeMillis() + ".opml");
         } else if (selectedId == R.id.menu_deleteread) {
-            FeedData.deletePicturesOfFeedAsync(this, FeedData.EntryColumns.CONTENT_URI, Strings.READDATE_GREATERZERO);
-            getContentResolver().delete(FeedData.EntryColumns.CONTENT_URI, Strings.READDATE_GREATERZERO, null);
-            // ((RSSOverviewListAdapter)
-            // getListAdapter()).notifyDataSetChanged();
-            listAdapter.notifyDataSetChanged();
+            new Thread() {
+                public void run() {
+                    FeedData.deletePicturesOfFeed(RSSOverview.this, FeedData.EntryColumns.CONTENT_URI,
+                            Strings.READDATE_GREATERZERO);
+                    getContentResolver().delete(FeedData.EntryColumns.CONTENT_URI, Strings.READDATE_GREATERZERO, null);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            // ((RSSOverviewListAdapter)
+                            // getListAdapter()).notifyDataSetChanged();
+                            listAdapter.notifyDataSetChanged();
+                        }
+                    });
+                }
+            }.start();
         } else if (selectedId == R.id.menu_deleteallentries) {
             showDeleteAllEntriesQuestion(this, FeedData.EntryColumns.CONTENT_URI);
         } else if (selectedId == R.id.menu_alle) {

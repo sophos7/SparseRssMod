@@ -218,6 +218,7 @@ public class Util {
 	}
 
 	private static File imageFolder = null;
+	private static File pdfFolder = null;
 
 	/**
 	 * /storage/emulated/0/Android/data/de.bernd.shandschuh.sparserss/files/
@@ -238,6 +239,27 @@ public class Util {
 			imageFolder.mkdirs();
 		}
 		return imageFolder;
+	}
+
+	/**
+	 * /storage/emulated/0/Android/data/de.bernd.shandschuh.sparserss/files/
+	 * pdfs
+	 */
+	public static File getPdfFolderFile(Context context) {
+		if (pdfFolder != null) {
+			return pdfFolder;
+		}
+		if (context == null) {
+			return null;
+		}
+		pdfFolder = context.getExternalFilesDir("pdfs");
+		if (pdfFolder == null) {
+			pdfFolder = new File(context.getFilesDir(), "pdfs");
+		}
+		if (!pdfFolder.exists()) {
+			pdfFolder.mkdirs();
+		}
+		return pdfFolder;
 	}
 
 	public static final String PREFERENCE_VIEWER_PREFS = "PREFERENCE_VIEWER_PREFS";

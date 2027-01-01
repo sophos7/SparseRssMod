@@ -29,6 +29,7 @@ import java.io.File;
 
 import de.bernd.shandschuh.sparserss.Util;
 import de.bernd.shandschuh.sparserss.handler.PictureFilenameFilter;
+import de.bernd.shandschuh.sparserss.util.PdfCache;
 
 import android.content.Context;
 import android.database.Cursor;
@@ -156,23 +157,26 @@ public class FeedData {
 	private static String[] IDPROJECTION = new String[] {FeedData.EntryColumns._ID};
 	
 	public static void deletePicturesOfFeedAsync(final Context context, final Uri entriesUri, final String selection) {
-		if (Util.getImageFolderFile(context)!=null && Util.getImageFolderFile(context).exists()) {
-			new Thread() {
-				public void run() {
-					deletePicturesOfFeed(context, entriesUri, selection);
-				}
-			}.start();
-		}
+		new Thread() {
+			public void run() {
+				deletePicturesOfFeed(context, entriesUri, selection);
+			}
+		}.start();
 	}
 	
 	public static synchronized void deletePicturesOfFeed(Context context, Uri entriesUri, String selection) {
-		if (Util.getImageFolderFile(context)!=null && Util.getImageFolderFile(context).exists()) {
-			PictureFilenameFilter filenameFilter = new PictureFilenameFilter();
+		boolean imageFolderExists = Util.getImageFolderFile(context)!=null && Util.getImageFolderFile(context).exists();
+		PictureFilenameFilter filenameFilter = imageFolderExists ? new PictureFilenameFilter() : null;
+		
+		Cursor cursor = context.getContentResolver().query(entriesUri, IDPROJECTION, selection, null, null);
+		
+		while (cursor.moveToNext()) {
+			String entryId = cursor.getString(0);
 			
-			Cursor cursor = context.getContentResolver().query(entriesUri, IDPROJECTION, selection, null, null);
+			PdfCache.deleteForEntry(context, entryId);
 			
-			while (cursor.moveToNext()) {
-				filenameFilter.setEntryId(cursor.getString(0));
+			if (imageFolderExists) {
+				filenameFilter.setEntryId(entryId);
 				
 				File[] files = Util.getImageFolderFile(context).listFiles(filenameFilter);
 				
@@ -180,11 +184,13 @@ public class FeedData {
 					files[n].delete();
 				}
 			}
-			cursor.close();
 		}
+		cursor.close();
 	}
 	
-	public static synchronized void deletePicturesOfEntry(String entryId) {
+	public static synchronized void deletePicturesOfEntry(Context context, String entryId) {
+		PdfCache.deleteForEntry(context, entryId);
+		
 		if (Util.getImageFolderFile(null)!=null && Util.getImageFolderFile(null).exists()) {
 			PictureFilenameFilter filenameFilter = new PictureFilenameFilter(entryId);
 			

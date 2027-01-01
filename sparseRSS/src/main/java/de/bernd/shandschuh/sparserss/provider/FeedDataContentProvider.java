@@ -104,8 +104,11 @@ public class FeedDataContentProvider extends ContentProvider {
 	}
 	
 	private static class DatabaseHelper extends SQLiteOpenHelper {
+		private final Context context;
+
 		public DatabaseHelper(Context context, String name, int version) {
 			super(context, name, null, version);
+			this.context = context;
 			context.sendBroadcast(new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE));
 		}
 
@@ -258,7 +261,7 @@ public class FeedDataContentProvider extends ContentProvider {
 			for (int i = 0, n = cleanup.idsToDelete.size(); i < n; i++) {
 				String entryId = Long.toString(cleanup.idsToDelete.get(i));
 				database.delete(TABLE_ENTRIES, FeedData.EntryColumns._ID + "=?", new String[] { entryId });
-				FeedData.deletePicturesOfEntry(entryId);
+				FeedData.deletePicturesOfEntry(context, entryId);
 			}
 		}
 		
@@ -369,6 +372,7 @@ public class FeedDataContentProvider extends ContentProvider {
 				
 				new Thread() {
 					public void run() {
+						FeedData.deletePicturesOfFeed(getContext(), FeedData.EntryColumns.CONTENT_URI(feedId), null);
 						delete(FeedData.EntryColumns.CONTENT_URI(feedId), null, null);
 					}
 				}.start();

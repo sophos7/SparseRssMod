@@ -33,6 +33,34 @@
                 android:layout_width="fill_parent"
                 android:layout_height="wrap_content"
                 android:textIsSelectable="true" />
+
+            <LinearLayout
+                android:id="@+id/pdf_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/pdf_error"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/pdf_error"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/pdf_open_browser"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/pdf_open_browser"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/pdf_pages"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 

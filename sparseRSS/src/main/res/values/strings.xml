@@ -279,5 +279,8 @@ You also will have an opportunity to see and modify the data being sent."
     <!-- Navigation Drawer -->
     <string name="drawer_open">Open navigation drawer</string>
     <string name="drawer_close">Close navigation drawer</string>
+
+    <string name="pdf_error">Could not open this PDF.</string>
+    <string name="pdf_open_browser">Open in browser</string>
     
 </resources>

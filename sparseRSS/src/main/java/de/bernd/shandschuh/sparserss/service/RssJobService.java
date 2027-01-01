@@ -70,6 +70,7 @@ import de.bernd.shandschuh.sparserss.provider.FeedData;
 import de.bernd.shandschuh.sparserss.provider.FeedDataContentProvider;
 import de.bernd.shandschuh.sparserss.util.Diagnostics;
 import de.bernd.shandschuh.sparserss.util.HtmlUtils;
+import de.bernd.shandschuh.sparserss.util.PdfLinks;
 import de.bernd.shandschuh.sparserss.widget.SparseRSSAppWidgetProvider;
 import de.jetwick.snacktory.HtmlFetcher;
 import de.jetwick.snacktory.JResult;
@@ -361,6 +362,10 @@ public class RssJobService extends JobService {
         while (cursor.isAfterLast() == false) {
             String id = cursor.getString(0);
             String link = cursor.getString(1);
+            if (!PdfLinks.shouldFetchHtml(link)) {
+                cursor.moveToNext();
+                continue;
+            }
             String rssText = cursor.getString(2);
             System.out.println(id + " " + link);
             String imageUrl = null;
@@ -373,6 +378,10 @@ public class RssJobService extends JobService {
             try {
                 if(EntryActivity.AUFRUFART_READABILITY==iAufrufart){
                     JResult res = fetcher2.fetchAndExtract(link, 10000, true);
+                    if (!PdfLinks.shouldStoreFulltext(link, fetcher2.getLastContentType())) {
+                        cursor.moveToNext();
+                        continue;
+                    }
                     text = res.getText();
                     if(imageUrl==null){
                         imageUrl = res.getImageUrl();
@@ -392,6 +401,12 @@ public class RssJobService extends JobService {
 
                     OkHttpClient client = Diagnostics.instrumentedClientBuilder().build();
                     Response response = client.newCall(request).execute();
+
+                    if (PdfLinks.isPdfContentType(response.header("Content-Type"))) {
+                        response.close();
+                        cursor.moveToNext();
+                        continue;
+                    }
 
                     Readability4J readability4J = new Readability4JExtended(link, Jsoup.parse(response.body().byteStream(), null, link));
 
